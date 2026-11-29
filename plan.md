@@ -2,6 +2,8 @@
 
 A 5-hour, 2-person build. **Person A owns the LLM and graph side. Person B owns the deterministic engine and the app.** The two halves meet in `backend/app/schemas.py`, so that file gets locked first.
 
+**Status:** Phase 0 done. Phase 1 Person B (database, math tools, lookups, 21 tests) is merged to `main`. Two additions agreed after Phase 1, **JWT login** and an **ML risk score**, are described in "Added after Phase 1" below.
+
 ---
 
 ## 0. What we are building, in one paragraph
@@ -50,7 +52,7 @@ Computed by hand from the spreadsheet. Our system must reproduce these numbers.
 
 **Assumptions to state in the demo:**
 1. Received_Qty is the receiver-accepted quantity.
-2. SLA credit is applied to the pre-tax value and reduces GST proportionally (or state that it's pre-tax only; pick one and say it).
+2. SLA credit comes off the pre-tax line haul only; GST is not adjusted. (Decided: EC-944 = ₹800, HL-810 = ₹480.)
 3. Fuel cap is checked against the *correct* line haul (PO rate × accepted qty), not the invoiced one.
 4. A free-text claim ("approved by email", "road closure") is never evidence. Evidence is a document or record.
 5. Where data is missing, the system routes to human review rather than guessing.
@@ -75,8 +77,9 @@ Computed by hand from the spreadsheet. Our system must reproduce these numbers.
 - `POST /invoices` (upload PDF) or `POST /invoices/process-all` (run the 11 sample files) → `{id, decision, findings[], summary, dispute_email, audit[]}`
 - `GET /invoices` (list with status, vendor, total, ₹ at risk)
 - `GET /invoices/{id}` (detail)
-- `POST /invoices/{id}/action` body `{action: approve|dispute|escalate, comment, user}`
+- `POST /invoices/{id}/action` body `{action: approve|dispute|escalate, comment}`. The user now comes from the JWT, not the body.
 - `GET /dashboard` (counts by decision, total ₹ recovered/at risk, findings by type)
+- Added later: `POST /auth/login`, `GET /auth/me`, `POST /invoices/{id}/full-check` (see "Added after Phase 1")
 
 **Design decisions and why**
 - Thresholds in `config.py`, not in prompts or code. Contracts change per vendor; in production these come from a contract table per vendor.
@@ -228,7 +231,7 @@ Computed by hand from the spreadsheet. Our system must reproduce these numbers.
   2. Any MISSING_EVIDENCE, DAMAGE without disposition, validation error, or confidence < 0.7 → `HUMAN_REVIEW`
   3. Any finding with `impact_inr > 0` and full evidence → `DISPUTE`
   4. GST mismatch where invoice tax is *lower* → `HUMAN_REVIEW` (request corrected invoice)
-  5. No findings → `APPROVE`
+  5. No findings → `APPROVE` ("No check required") if the ML risk is under 0.15, otherwise `HUMAN_REVIEW` ("looks unusual"); see "Added after Phase 1"
 - `graph/nodes/human_review.py`: the interrupt point. Resumes when `POST /invoices/{id}/action` arrives; records user, action, comment.
 - `audit/audit_log.py`: `log(invoice_id, step, actor, input_summary, output_summary)` writes to the `audit_log` table. Every node, every LLM call (model, prompt version, latency) and every human action.
 - `api/routes.py`, `main.py`: endpoints from Phase 0, CORS for `localhost:5173`. Run the graph in a background task for uploads; `process-all` for the demo.
@@ -252,6 +255,58 @@ Computed by hand from the spreadsheet. Our system must reproduce these numbers.
 
 ---
 
+## Added after Phase 1: JWT login and ML risk score
+
+### Schema change (both people agree before coding)
+- `schemas.py`: new `RiskScore {score (0 to 1), needs_check (bool), reasons (list of str), model_version}`; `InvoiceResult` gets `risk: RiskScore | None`.
+- `graph/state.py`: `InvoiceState` gets `risk: RiskScore | None`.
+- `config.py`: `ML_RISK_THRESHOLD = 0.15`, `JWT_SECRET` (from `.env`), `JWT_EXPIRE_MINUTES = 480`.
+- `requirements.txt`: add `scikit-learn` and `PyJWT`, then re-freeze.
+
+### ML risk score (Person B builds it, Person A wires one node)
+
+**What it does:** an "unusual invoice" score. A model learns what a *normal* invoice looks like and scores how unusual each new one is (anomaly detection, Isolation Forest from scikit-learn, no labels needed). Shown as **"Risk: 0.82"** with the reason, e.g. "fuel % is far above normal for this vendor".
+- Under 15% and no rule fired → **"No check required"**, skipping the LLM reasoning and the human queue, with a **"Run full check anyway"** button.
+- 15% or more and no rule fired → **HUMAN_REVIEW**, "looks unusual, look closer".
+- A rule fired → normal routing. The score never decides money or the route.
+
+**What ML adds that rules don't:** rules only catch what's written in the contract. The score catches odd combinations, like a vendor's price creeping up when no rule is technically broken.
+
+**Files**
+- `tools/ml_risk.py` (B):
+  - `features(invoice, po, shipment, history)`: numbers from `math_tools`: fuel % of line haul, rate vs PO %, qty vs PO %, qty vs received %, damage %, GST difference %, hours late, other charge %, missing POD (0/1), seen before (0/1), note makes a claim (0/1).
+  - `synthetic_normal(n=2000)`: generates realistic *normal* invoices from the 10 real master-data rows, using the same vendors, PO rates and quantities: fuel 5 to 8% of line haul, rate = PO rate, received = invoiced, no damage, delivered on time or a few hours early, GST exactly 18%, no extra charge, POD present, small random noise.
+  - `score(features) -> RiskScore`: an Isolation Forest trained on the normal invoices once at startup (about a second, fixed random seed). The raw score is mapped to 0 to 1 so that about 99% of normal training invoices land under 0.15. `reasons` = the features furthest from that vendor's normal range, in plain words ("fuel is 10.0% of line haul; normal for this vendor is 5 to 8%").
+- `graph/nodes/ml_score.py` (B): runs after `rules`, writes `state["risk"]` and an audit event.
+- `graph/builder.py` (A, small change): `rules → ml_score`, then a conditional edge: any finding → reasoning/explain as before; no finding → straight to the router with no LLM call (the router picks APPROVE "No check required (risk 0.04)" or HUMAN_REVIEW "looks unusual").
+- `api/routes.py` (B): `POST /invoices/{id}/full-check` reruns the graph with the fast path switched off.
+- Frontend (B): risk badge in the invoice list; on the detail page, "No check required, risk 4%" plus the **Run full check anyway** button, or the top factors when the risk is high.
+
+**Design decisions and why**
+- **Rules always run first and always win.** They're instant and exact, and a contract breach can't be skipped because a model said "low risk". The ML score only decides whether the slow, expensive part (LLM reasoning plus a human) is needed.
+- **Unsupervised anomaly detection** because we have no labels, and 10 samples is far too few to train on anyway. The model only needs examples of *normal*, which we can generate from the contract and the master data. We say this openly: the model learns our idea of normal, so in the demo it's a "look closer" signal, not an oracle. In production it's retrained on real invoice history (10,000 a month).
+- **Isolation Forest** because it's fast, works with few features, and doesn't need labelled fraud examples. Reasons come from plain per-feature distances to the vendor's normal range, so every score can be explained, which finance needs.
+- **15% threshold** in `config.py`, so AP can tune it later from reviewer outcomes.
+
+**Acceptance check:** AR-401 scores under 0.15 → "No check required"; DF-220 (fuel 10%), FM-071 (extra fee) and CT-550 (price up 10%) score high with the right reason; about 99% of fresh normal synthetic invoices score under 0.15; the button runs the full path on AR-401 and the audit timeline shows it.
+
+### JWT login (Person B)
+
+**Files**
+- `auth.py` (new, B): password hashing (PBKDF2 with salt), `create_token` / `verify_token` (PyJWT, HS256, 8 h expiry), `current_user` and `require_role(...)` FastAPI dependencies.
+- `db/database.py` (B): `users` table (email, name, role, password_hash) with two seeded demo users: `clerk@demo.in` / `clerk123` (role clerk: view, upload, escalate) and `approver@demo.in` / `approver123` (role approver: everything, plus approve and dispute).
+- `api/routes.py` (B): `POST /auth/login` returns `{access_token, user}`; `GET /auth/me`; every other endpoint needs `Authorization: Bearer <token>`; approve and dispute need the approver role; the action's `user` and the audit actor come from the token.
+- Frontend (B): `pages/LoginPage.jsx` (new) with demo-account buttons; `api/client.js` keeps the token and sends it on every call; on a 401 it goes back to the login page; protected routes; logout.
+
+**Design decisions and why**
+- **JWT** so the API stays stateless (any worker can check a token) and the user name in the audit log can't be typed in by hand.
+- **Role checks on the server**, not just hidden buttons, because "only approvers can approve" is an AP control.
+- **Secret in `.env`**, never in code.
+
+**Acceptance check:** good login returns a token; wrong password → 401; no token → 401; clerk trying to approve → 403; the audit log shows the logged-in user.
+
+---
+
 ## Phase 4: Together, last 60 to 90 minutes
 
 **Goal:** make it work end to end, make it demoable, and make sure **each person can explain the whole thing** (selection is individual).
@@ -266,6 +321,8 @@ Computed by hand from the spreadsheet. Our system must reproduce these numbers.
    - **HL-810** (LLM reasoning): "road closure" note, no written approval, credit stands, confidence shown.
    - **AR-401 copy** (duplicate): rejected, ₹12,744 saved.
    - **JE-045** (don't guess): no POD, routed to human; approve it from the UI and show the audit timeline.
+   - **AR-401** (ML triage): "No check required, risk under 15%"; click **Run full check anyway** and show it still comes out clean.
+   - Log in as the clerk and show approve is blocked (JWT roles).
    - Close with limitations and next steps.
 4. **Swap roles for 15 minutes**: A explains rules and router, B explains graph and prompts.
 
@@ -306,6 +363,9 @@ The contract says use receiver-confirmed delivery time and charge per *started* 
 
 **How do you detect duplicates at 10,000 invoices a month?**
 Exact match on (vendor, invoice no), plus a content hash, plus a fuzzy key (vendor + PO + amount + date window) for re-typed invoices. All indexed in the DB, so it's a lookup, not a scan. For near-duplicate scans you could add embeddings of the invoice text in a vector index, but exact keys catch most cases cheaply.
+
+**Why ML with only 10 samples?**
+We don't train on the 10 samples, and we don't need labels. We generate about 2,000 *normal* invoices from the contract and the real master data, and an Isolation Forest learns what normal looks like. Each invoice gets an "unusual" score with a plain reason. Under 0.15 with no rule fired, it skips the LLM and the human queue, with a button to check anyway; 0.15 or more with no rule fired goes to a human to look closer. Rules still run first and always win, and the score never decides money. The honest limit: the model learns our idea of normal. In production we retrain it on real invoice history.
 
 **Where would a vector DB / RAG fit?**
 Here the contract is one page, so we pass the clause directly. With hundreds of vendor contracts, we'd chunk them, embed them into FAISS (local) or Pinecone/pgvector (managed), retrieve the relevant clauses per invoice, and have the rules read thresholds from a structured contract table extracted once by the LLM and reviewed by a human.
