@@ -73,6 +73,13 @@ class Decision(BaseModel):
     reason: str
 
 
+class RiskScore(BaseModel):
+    score: float  # 0 to 1, how unusual the invoice looks next to normal ones from this vendor
+    needs_check: bool  # score >= ML_RISK_THRESHOLD
+    reasons: list[str] = Field(default_factory=list)
+    model_version: str = ""
+
+
 class AuditEvent(BaseModel):
     invoice_id: str
     step: str
@@ -92,6 +99,7 @@ class InvoiceResult(BaseModel):
     summary: str
     dispute_email: str = ""
     audit: list[AuditEvent]
+    risk: RiskScore | None = None
 
 
 class InvoiceDetail(InvoiceResult):

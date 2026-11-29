@@ -2,10 +2,10 @@
 from app import config
 from app.graph.state import InvoiceState
 from app.rules import inr
-from app.schemas import Decision, DecisionType, Finding, FindingType
+from app.schemas import Decision, DecisionType, Finding, FindingType, RiskScore
 
 
-def decide(findings: list[Finding], validation_errors: list[str]) -> Decision:
+def decide(findings: list[Finding], validation_errors: list[str], risk: RiskScore | None = None) -> Decision:
     dupes = [f for f in findings if f.type == FindingType.DUPLICATE]
     if dupes:
         return Decision(outcome=DecisionType.REJECT_DUPLICATE, reason=dupes[0].message)
@@ -28,8 +28,14 @@ def decide(findings: list[Finding], validation_errors: list[str]) -> Decision:
     if findings:  # e.g. GST under-charged: nothing to recover, but someone needs a corrected invoice
         return Decision(outcome=DecisionType.HUMAN_REVIEW, reason=findings[0].message)
 
+    # no rule fired: the ML score only decides whether a person should take a closer look
+    if risk is not None and risk.needs_check:
+        return Decision(outcome=DecisionType.HUMAN_REVIEW,
+                        reason=f"No rule fired, but it looks unusual (risk {risk.score:.2f}): " + "; ".join(risk.reasons))
+    if risk is not None:
+        return Decision(outcome=DecisionType.APPROVE, reason=f"No check required (risk {risk.score:.2f}).")
     return Decision(outcome=DecisionType.APPROVE, reason="No issues found against the PO, shipment and contract.")
 
 
 def router_node(state: InvoiceState) -> dict:
-    return {"decision": decide(state.get("findings") or [], state.get("validation_errors") or [])}
+    return {"decision": decide(state.get("findings") or [], state.get("validation_errors") or [], state.get("risk"))}

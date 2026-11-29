@@ -15,6 +15,11 @@ GST_RATE = 0.18
 
 ROUNDING_TOLERANCE_INR = 1.0
 LLM_CONFIDENCE_THRESHOLD = 0.7
+ML_RISK_THRESHOLD = 0.15
+
+# dev default only; set JWT_SECRET in backend/.env for anything real
+JWT_SECRET = os.getenv("JWT_SECRET", "dev-only-secret-change-me-in-backend-env")
+JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "480"))
 
 LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.5-flash")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")

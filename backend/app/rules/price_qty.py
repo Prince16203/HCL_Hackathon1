@@ -1,4 +1,4 @@
-from app.rules import APPROVAL_CLAIMS, CLAUSES, ev, find_claim, inr, notes_text, units
+from app.rules import APPROVAL_CLAIMS, CLAUSES, ev, find_claim, inr, units
 from app.schemas import Finding, FindingType, Severity
 from app.tools import math_tools as m
 
@@ -14,16 +14,16 @@ def _price(invoice, po, shipment):
         return None  # billing below the PO rate isn't our problem
 
     over = m.line_total(invoice.qty, invoice.unit_rate) - m.line_total(invoice.qty, po["unit_rate"])
-    claim = find_claim(notes_text(invoice, shipment), APPROVAL_CLAIMS)
+    claim, claim_ev = find_claim(invoice, shipment, APPROVAL_CLAIMS)
     message = (f"Billed at {inr(invoice.unit_rate)}/unit but the PO rate is {inr(po['unit_rate'])} "
                f"({m.pct_variance(invoice.unit_rate, po['unit_rate'])}% over), {inr(over)} too much before GST.")
     if claim:
-        message += f" The note says '{claim}', but only a signed PO amendment changes the rate."
+        message += f" The note mentions '{claim}', but only a signed PO amendment changes the rate."
 
     evidence = [ev("invoice", "unit_rate", invoice.unit_rate), ev("po", "unit_rate", po["unit_rate"]),
                 ev("invoice", "qty", invoice.qty)]
-    if claim:
-        evidence.append(ev("note", "vendor_note", claim))
+    if claim_ev:
+        evidence.append(claim_ev)
     return Finding(
         type=FindingType.PRICE,
         severity=Severity.HIGH,
@@ -38,10 +38,21 @@ def _price(invoice, po, shipment):
 def _quantity(invoice, po, shipment):
     if invoice.qty is None:
         return None
+    if shipment and shipment.get("received_qty") is None:
+        # no receiver-accepted quantity: we can't check what we're paying for, so don't guess
+        return Finding(
+            type=FindingType.MISSING_EVIDENCE,
+            severity=Severity.HIGH,
+            message=f"No receiver-accepted quantity is recorded for shipment {shipment['shipment_id']}, "
+                    f"so the {units(invoice.qty)} units billed can't be checked.",
+            evidence=[ev("invoice", "qty", invoice.qty), ev("shipment", "received_qty", None)],
+            needs_reasoning=True,
+            rule_ref=CLAUSES["quantity"],
+        )
+
     rate = po["unit_rate"] if po else invoice.unit_rate
     received = shipment.get("received_qty") if shipment else None
     damaged = (shipment or {}).get("damaged_qty") or 0
-
     if received is not None and invoice.qty > received:
         extra, against = invoice.qty - received, f"the receiver accepted {units(received)}"
         evidence = [ev("invoice", "qty", invoice.qty), ev("shipment", "received_qty", received),

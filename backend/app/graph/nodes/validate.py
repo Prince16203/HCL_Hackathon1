@@ -5,6 +5,8 @@ from app.rules import inr
 from app.tools import math_tools as m
 
 REQUIRED = ("vendor", "invoice_no", "po_no", "shipment_id", "qty", "unit_rate", "line_haul", "subtotal", "gst", "total")
+MUST_BE_POSITIVE = ("qty", "unit_rate", "line_haul", "subtotal", "total")
+NOT_NEGATIVE = ("fuel", "other_charge", "gst")
 
 
 def validate_node(state: InvoiceState) -> dict:
@@ -13,6 +15,14 @@ def validate_node(state: InvoiceState) -> dict:
         return {"validation_errors": ["Nothing could be read from the PDF."]}
 
     errors = [f"{field} is missing" for field in REQUIRED if getattr(inv, field) in (None, "")]
+    if errors:
+        return {"validation_errors": errors}
+
+    # credit notes and negative lines need their own process, not this one
+    errors += [f"{field} must be more than zero (got {getattr(inv, field)})"
+               for field in MUST_BE_POSITIVE if getattr(inv, field) <= 0]
+    errors += [f"{field} can't be negative (got {getattr(inv, field)})"
+               for field in NOT_NEGATIVE if (getattr(inv, field) or 0) < 0]
     if errors:
         return {"validation_errors": errors}
 

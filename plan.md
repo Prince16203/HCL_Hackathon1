@@ -2,13 +2,17 @@
 
 A 5-hour, 2-person build. **Person A owns the LLM and graph side. Person B owns the deterministic engine and the app.** The two halves meet in `backend/app/schemas.py`, so that file gets locked first.
 
-**Status:** Phases 0, 1 and 2 are done for both people and merged to `main` (39 tests). The full graph ran on all 11 PDFs with live Gemini extraction, and every route and ₹ amount matches the table in section 1. Reasoning and explain are Phase 2 placeholders (Person A fills them in Phase 3); the router is already complete. Two additions agreed after Phase 1, **JWT login** and an **ML risk score**, are described in "Added after Phase 1" below.
+**Status:** Phases 0, 1 and 2 are done, plus the Person A half of Phase 3 (reasoning and explain with the number guard). The **ML risk score** and the **JWT login core** (`auth.py`) are built. On `main`: 58 tests (run with the LLM switched off), and the full graph ran on all 11 PDFs with live Gemini; every route and ₹ amount matches section 1, and dispute emails come out for C03, C04, C05, C06 and C08.
+**Still to do (Phase 3, Person B half):** `api/routes.py` + `main.py` (with `auth.current_user` / `auth.require_role("approver")` on the routes), audit log written to the DB, resuming a paused run from `POST /invoices/{id}/action`, the `full-check` endpoint (`run_invoice(..., full_check=True)`), and the frontend (login page, list, detail, risk badge and button).
 
-Where the Phase 2 code differs slightly from the text below:
+Where the code differs slightly from the text below:
 - IF-209 at risk is **₹944** (2 × ₹400 + GST), on the same basis as BL-118's ₹590.
 - A validation failure goes validate → router → human_review, so the router stays the only place a decision is made.
-- Fuel cap and SLA credit use the line haul at the PO rate × invoiced qty. Short-delivered units are handled by the QTY finding, so they aren't counted twice.
-- Golden extracted invoices for all 11 PDFs are in `data/samples/`, for testing without the LLM.
+- Fuel cap and SLA credit use the billed line haul, capped at PO rate × invoiced qty, so neither an inflated nor a discounted rate skews them. Short-delivered units are handled by the QTY finding, so they aren't counted twice.
+- Duplicates: same vendor + invoice no, same file (sha256), or same vendor + PO + amount (re-typed number). Only invoices received *earlier* count, so re-checking the original after its copy still approves it. A duplicate's finding is the only one kept, so ₹ aren't counted twice.
+- A missing receiver-accepted quantity or receiver time is a MISSING_EVIDENCE finding each (JE-045 has both), never a silent approve.
+- Graph order is now rules → ml_score → (reasoning?) → explain → router, with a fast path ml_score → router when no rule fired.
+- Tests never call Gemini (an autouse fixture blanks the key); golden extracted invoices for all 11 PDFs are in `data/samples/`.
 
 ---
 
@@ -292,6 +296,7 @@ Computed by hand from the spreadsheet. Our system must reproduce these numbers.
 - **Rules always run first and always win.** They're instant and exact, and a contract breach can't be skipped because a model said "low risk". The ML score only decides whether the slow, expensive part (LLM reasoning plus a human) is needed.
 - **Unsupervised anomaly detection** because we have no labels, and 10 samples is far too few to train on anyway. The model only needs examples of *normal*, which we can generate from the contract and the master data. We say this openly: the model learns our idea of normal, so in the demo it's a "look closer" signal, not an oracle. In production it's retrained on real invoice history (10,000 a month).
 - **Isolation Forest** because it's fast, works with few features, and doesn't need labelled fraud examples. Reasons come from plain per-feature distances to the vendor's normal range, so every score can be explained, which finance needs.
+- **Isolation Forest plus a range check (as built).** Isolation Forest under-scores a value *beyond* anything it saw in training (DF-220's 10% fuel when normal tops out at 8%). So each feature is also checked against the vendor's normal range, and the score is the higher of the two. Built results: AR-401 0.03, DF-220 0.40, CT-550 0.91, FM-071 0.92; 99.1% of fresh normal invoices score under 0.15; training takes about 0.3 s.
 - **15% threshold** in `config.py`, so AP can tune it later from reviewer outcomes.
 
 **Acceptance check:** AR-401 scores under 0.15 → "No check required"; DF-220 (fuel 10%), FM-071 (extra fee) and CT-550 (price up 10%) score high with the right reason; about 99% of fresh normal synthetic invoices score under 0.15; the button runs the full path on AR-401 and the audit timeline shows it.
@@ -300,7 +305,7 @@ Computed by hand from the spreadsheet. Our system must reproduce these numbers.
 
 **Files**
 - `auth.py` (new, B): password hashing (PBKDF2 with salt), `create_token` / `verify_token` (PyJWT, HS256, 8 h expiry), `current_user` and `require_role(...)` FastAPI dependencies.
-- `db/database.py` (B): `users` table (email, name, role, password_hash) with two seeded demo users: `clerk@demo.in` / `clerk123` (role clerk: view, upload, escalate) and `approver@demo.in` / `approver123` (role approver: everything, plus approve and dispute).
+- `users` table (email, name, role, password_hash), created by `auth.ensure_users()` (kept in `auth.py` rather than `db/database.py` so it couldn't clash with Phase 3 work), with two seeded demo users: `clerk@demo.in` / `clerk123` (role clerk: view, upload, escalate) and `approver@demo.in` / `approver123` (role approver: everything, plus approve and dispute).
 - `api/routes.py` (B): `POST /auth/login` returns `{access_token, user}`; `GET /auth/me`; every other endpoint needs `Authorization: Bearer <token>`; approve and dispute need the approver role; the action's `user` and the audit actor come from the token.
 - Frontend (B): `pages/LoginPage.jsx` (new) with demo-account buttons; `api/client.js` keeps the token and sends it on every call; on a 401 it goes back to the login page; protected routes; logout.
 

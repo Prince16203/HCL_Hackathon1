@@ -14,9 +14,12 @@ CLAUSES = {
     "duplicate": "Each invoice is paid once (duplicate submission check).",
 }
 
-# free-text claims the contract cares about; a claim is never evidence, it just flags the finding for reasoning
-APPROVAL_CLAIMS = ("approved by email", "approval by email", "revised rate", "verbal approval", "approved on call")
-EXCEPTION_CLAIMS = ("road closure", "closure", "weather", "strike", "flood", "accident", "force majeure", "exception")
+# free-text claims the contract cares about. A claim is never evidence; it only flags the finding for reasoning.
+APPROVAL_CLAIMS = ("approved by email", "approval by email", "approved via email", "email approval",
+                   "revised rate", "verbal approval", "approved on call", "approved over phone")
+EXCEPTION_CLAIMS = ("road closure", "road closed", "bad weather", "weather delay", "due to weather", "heavy rain",
+                    "flood", "strike", "accident", "force majeure", "exception")
+NEGATION = re.compile(r"\b(no|not|without|never|nor)\b[^.;]{0,25}$")
 
 
 def ev(source, field, value=None) -> Evidence:
@@ -33,15 +36,19 @@ def units(qty) -> str:
     return f"{float(qty):g}"
 
 
-def notes_text(invoice, shipment) -> str:
-    parts = list(invoice.notes)
+def find_claim(invoice, shipment, claims):
+    """First claim mentioned in the invoice notes or the shipment note, as (claim, evidence).
+    Whole words only, and "no exception claimed" style negations don't count."""
+    sources = [("invoice", "notes", note) for note in invoice.notes]
     if shipment and shipment.get("note"):
-        parts.append(shipment["note"])
-    return " ".join(parts).lower()
-
-
-def find_claim(text: str, claims) -> str | None:
-    return next((c for c in claims if c in text), None)
+        sources.append(("shipment", "note", shipment["note"]))
+    for source, field, text in sources:
+        lowered = text.lower()
+        for claim in claims:
+            for m in re.finditer(rf"\b{re.escape(claim)}\b", lowered):
+                if not NEGATION.search(lowered[:m.start()]):
+                    return claim, ev(source, field, text)
+    return None, None
 
 
 def quoted(text: str) -> str | None:

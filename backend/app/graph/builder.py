@@ -10,6 +10,7 @@ from app.graph.nodes.explain import explain_node
 from app.graph.nodes.extract import extract_node
 from app.graph.nodes.human_review import human_review_node
 from app.graph.nodes.match import match_node
+from app.graph.nodes.ml_score import ml_score_node
 from app.graph.nodes.reasoning import reasoning_node
 from app.graph.nodes.router import router_node
 from app.graph.nodes.rules import rules_node
@@ -18,7 +19,8 @@ from app.graph.state import InvoiceState
 from app.schemas import DecisionType
 
 # the checkpointer only reloads types it's told about (needed to pause for human review and resume)
-STATE_TYPES = ["Invoice", "Finding", "FindingType", "Severity", "Evidence", "Decision", "DecisionType", "AuditEvent"]
+STATE_TYPES = ["Invoice", "Finding", "FindingType", "Severity", "Evidence", "Decision", "DecisionType", "AuditEvent",
+               "RiskScore"]
 
 
 def _checkpointer():
@@ -51,8 +53,18 @@ def _after_validate(state):
     return "router" if state.get("validation_errors") else "match"
 
 
-def _after_rules(state):
-    return "reasoning" if state.get("ambiguous") else "explain"
+def _risk_said(out, state):
+    risk = out["risk"]
+    verdict = "look closer" if risk.needs_check else "normal"
+    return f"risk {risk.score:.2f} ({verdict})" + (f": {risk.reasons[0]}" if risk.reasons else "")
+
+
+def _after_ml(state):
+    if state.get("ambiguous"):
+        return "reasoning"
+    if state.get("findings") or state.get("full_check"):
+        return "explain"
+    return "router"  # fast path: nothing fired, no LLM call needed
 
 
 def _after_router(state):
@@ -65,6 +77,7 @@ def build_graph(checkpointer=None):
     g.add_node("validate", audited("validate", describe=_validate_said)(validate_node))
     g.add_node("match", audited("match", describe=_match_said)(match_node))
     g.add_node("rules", audited("rules", describe=_rules_said)(rules_node))
+    g.add_node("ml_score", audited("ml_score", describe=_risk_said)(ml_score_node))
     g.add_node("reasoning", audited("reasoning", actor="llm",
                                     describe=lambda out, s: f"{len(s['ambiguous'])} ambiguous finding(s) passed through")(reasoning_node))
     g.add_node("explain", audited("explain", actor="llm", describe=lambda out, s: "summary written")(explain_node))
@@ -75,7 +88,8 @@ def build_graph(checkpointer=None):
     g.add_edge("extract", "validate")
     g.add_conditional_edges("validate", _after_validate, ["match", "router"])
     g.add_edge("match", "rules")
-    g.add_conditional_edges("rules", _after_rules, ["reasoning", "explain"])
+    g.add_edge("rules", "ml_score")
+    g.add_conditional_edges("ml_score", _after_ml, ["reasoning", "explain", "router"])
     g.add_edge("reasoning", "explain")
     g.add_edge("explain", "router")
     g.add_conditional_edges("router", _after_router, ["human_review", END])
@@ -86,19 +100,31 @@ def build_graph(checkpointer=None):
 graph = build_graph()
 
 
-def initial_state(invoice_id: str, source_file=None, invoice=None) -> InvoiceState:
+def initial_state(invoice_id: str, source_file=None, invoice=None, full_check=False) -> InvoiceState:
     return {
         "invoice_id": invoice_id, "source_file": str(source_file or ""), "raw_text": "", "invoice": invoice,
         "validation_errors": [], "po": None, "shipment": None, "history": [], "findings": [], "ambiguous": [],
-        "summary": "", "dispute_email": "", "decision": None, "audit": [],
+        "risk": None, "full_check": full_check, "summary": "", "dispute_email": "", "decision": None, "audit": [],
     }
 
 
-def run_invoice(source_file=None, invoice=None, invoice_id: str | None = None) -> dict:
-    """Run one invoice. Pass a PDF path, or an already-extracted Invoice to skip [1]."""
-    invoice_id = invoice_id or (Path(source_file).stem if source_file else invoice.invoice_no)
+def default_id(source_file=None, invoice=None) -> str:
+    # the file name, not the invoice number: a duplicate copy has the same invoice number as its original
+    if source_file:
+        return Path(source_file).stem
+    if invoice is not None and invoice.source_file:
+        return Path(invoice.source_file).stem
+    if invoice is not None and invoice.invoice_no:
+        return invoice.invoice_no
+    return uuid4().hex[:12]
+
+
+def run_invoice(source_file=None, invoice=None, invoice_id: str | None = None, full_check: bool = False) -> dict:
+    """Run one invoice. Pass a PDF path, or an already-extracted Invoice to skip [1].
+    full_check=True skips the fast path, so even a clean, low-risk invoice goes through every step."""
+    invoice_id = invoice_id or default_id(source_file, invoice)
     thread = {"configurable": {"thread_id": f"{invoice_id}-{uuid4().hex[:8]}"}}
-    graph.invoke(initial_state(invoice_id, source_file, invoice), thread)
+    graph.invoke(initial_state(invoice_id, source_file, invoice, full_check), thread)
     snapshot = graph.get_state(thread)
     return {**snapshot.values, "thread_id": thread["configurable"]["thread_id"],
             "waiting_for_human": "human_review" in snapshot.next}

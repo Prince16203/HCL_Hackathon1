@@ -19,7 +19,7 @@ def audited(step: str, actor: str = "system", describe=None):
             if "audit" in out:
                 return out
             event = AuditEvent(
-                invoice_id=out.get("invoice_id") or state.get("invoice_id", ""),
+                invoice_id=out.get("invoice_id") or state.get("invoice_id") or "",
                 step=step,
                 actor=actor,
                 input_summary=_input_summary(state),

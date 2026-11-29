@@ -13,7 +13,7 @@ def check(invoice, po, shipment, history) -> list[Finding]:
         return []
 
     evidence = [ev("invoice", "gst", invoice.gst), ev("invoice", "subtotal", invoice.subtotal),
-                ev("contract", "gst_pct", config.GST_RATE * 100)]
+                ev("contract", "tax", f"{config.GST_RATE:.0%} GST")]
     if diff > 0:
         return [Finding(
             type=FindingType.GST,

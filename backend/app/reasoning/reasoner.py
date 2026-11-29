@@ -40,8 +40,8 @@ class ReasoningOutput(BaseModel):
 
 def _notes(invoice: Invoice | None, shipment: dict | None) -> list[str]:
     notes = list(invoice.notes) if invoice else []
-    if shipment and shipment.get("record_note"):
-        notes.append(f"Record note: {shipment['record_note']}")
+    if shipment and shipment.get("note"):  # the shipments table column is "note"
+        notes.append(f"Record note: {shipment['note']}")
     return notes
 
 

@@ -6,14 +6,28 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import config  # noqa: E402
+from fastapi import Depends, FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import auth, config  # noqa: E402
 from app.db import database  # noqa: E402
+from app.graph.nodes.validate import validate_node  # noqa: E402
+from app.tools import ml_risk  # noqa: E402
 from app.graph.builder import run_invoice  # noqa: E402
 from app.llm import client as llm_client  # noqa: E402
 from app.rules.engine import run_rules  # noqa: E402
 from app.schemas import DecisionType, Invoice  # noqa: E402
 from app.tools import lookup_tools as lookup  # noqa: E402
 from app.tools import math_tools as m  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def no_llm(monkeypatch):
+    # tests never call Gemini: fast, free and the same every run (extract/reasoning/explain use their fallbacks)
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "")
+    llm_client.get_llm.cache_clear()
+    yield
+    llm_client.get_llm.cache_clear()
 
 
 @pytest.fixture
@@ -259,8 +273,11 @@ def test_c09_if209_short_and_damaged(db):
 
 
 def test_c10_je045_no_pod(db):
-    f = findings_for("JE-045")
-    assert list(f) == ["MISSING_EVIDENCE"] and f["MISSING_EVIDENCE"].needs_reasoning
+    inv = sample("JE-045")
+    found = run_rules(inv, lookup.get_po(inv.po_no), lookup.get_shipment(inv.shipment_id), [])
+    assert [f.type.value for f in found] == ["MISSING_EVIDENCE", "MISSING_EVIDENCE"]  # quantity, then delivery time
+    assert all(f.needs_reasoning and f.impact_inr == 0 for f in found)
+    assert "quantity" in found[0].message and "SLA" in found[1].message
 
 
 def test_every_finding_points_at_real_fields(db):
@@ -293,8 +310,9 @@ def test_graph_routes_all_11_like_the_plan(db):
 
 def test_audit_lists_every_step_in_order(db):
     steps = lambda stem: [a.step for a in run_invoice(invoice=sample(stem), invoice_id=stem)["audit"]]
-    assert steps("DF-220") == ["validate", "match", "rules", "explain", "router"]
-    assert steps("HL-810") == ["validate", "match", "rules", "reasoning", "explain", "router"]
+    assert steps("DF-220") == ["validate", "match", "rules", "ml_score", "explain", "router"]
+    assert steps("HL-810") == ["validate", "match", "rules", "ml_score", "reasoning", "explain", "router"]
+    assert steps("AR-401") == ["validate", "match", "rules", "ml_score", "router"]  # fast path, no LLM step
 
 
 def test_broken_totals_go_to_human_review(db):
@@ -331,3 +349,189 @@ def test_pdf_through_the_whole_graph_without_llm(db, monkeypatch):
     assert result["audit"][0].step == "extract" and "regex_fallback" in result["audit"][0].output_summary
     assert result["decision"].outcome == DecisionType.DISPUTE
     assert [f.type.value for f in result["findings"]] == ["FUEL_CAP"]
+
+
+# ---- fixes from the phase 2 review ----
+
+def run_all_and_remember():
+    for stem in EXPECTED:
+        inv = sample(stem)
+        run_invoice(invoice=inv, invoice_id=stem)
+        remember(stem, inv)
+
+
+def test_rechecking_the_original_after_its_copy_still_approves(db):
+    run_all_and_remember()
+    again = run_invoice(invoice=sample("AR-401"), invoice_id="AR-401")
+    assert again["decision"].outcome == DecisionType.APPROVE
+    copy_again = run_invoice(invoice=sample("AR-401_copy"), invoice_id="AR-401_copy")
+    assert copy_again["decision"].outcome == DecisionType.REJECT_DUPLICATE
+
+
+def test_copy_without_an_id_is_still_caught(db):
+    remember("AR-401", sample("AR-401"))
+    result = run_invoice(invoice=sample("AR-401_copy"))  # id comes from source_file, not invoice_no
+    assert result["invoice_id"] == "AR-401_copy"
+    assert result["decision"].outcome == DecisionType.REJECT_DUPLICATE
+
+
+def test_retyped_invoice_number_is_a_duplicate(db):
+    remember("EC-944", sample("EC-944"))
+    retyped = sample("EC-944").model_copy(update={"invoice_no": "EC-944A", "source_file": "EC-944A.pdf"})
+    result = run_invoice(invoice=retyped)
+    assert result["decision"].outcome == DecisionType.REJECT_DUPLICATE
+    assert [f.type.value for f in result["findings"]] == ["DUPLICATE"]  # nothing double-counted on top
+    assert "new number" in result["findings"][0].message
+
+
+def test_missing_received_qty_is_not_auto_approved(db):
+    with database.get_conn() as conn:
+        conn.execute("UPDATE shipments SET received_qty = NULL WHERE shipment_id = 'SH-701'")
+    result = run_invoice(invoice=sample("AR-401"), invoice_id="AR-401")
+    assert result["decision"].outcome == DecisionType.HUMAN_REVIEW
+    assert any("receiver-accepted quantity" in f.message for f in result["findings"])
+
+
+def test_wrong_shipment_or_vendor_gives_no_made_up_amounts(db):
+    wrong_ship = run_invoice(invoice=sample("DF-220").model_copy(update={"shipment_id": "SH-705"}), invoice_id="w1")
+    assert wrong_ship["shipment"] is None
+    assert not [f for f in wrong_ship["findings"] if f.type.value in ("QTY", "SLA")]
+    wrong_vendor = run_invoice(invoice=sample("CT-550").model_copy(update={"vendor": "Other Co"}), invoice_id="w2")
+    assert wrong_vendor["po"] is None
+    assert not [f for f in wrong_vendor["findings"] if f.type.value in ("PRICE", "FUEL_CAP")]
+    assert wrong_vendor["decision"].outcome == DecisionType.HUMAN_REVIEW
+
+
+def test_negated_or_unrelated_words_are_not_claims(db):
+    notes = ("Vendor note: No exception claimed; delivered late.", "Vendor note: Disclosure: rates per PO.",
+             "Vendor note: No accident or delay reported by driver.")
+    for note in notes:
+        inv = sample("EC-944").model_copy(update={"notes": [note]})
+        f = run_rules(inv, lookup.get_po(inv.po_no), lookup.get_shipment(inv.shipment_id))[0]
+        assert f.type.value == "SLA" and not f.needs_reasoning, note
+    inv = sample("CT-550").model_copy(update={"notes": ["Vendor note: No revised rate was agreed; billing error."]})
+    shipment = {**lookup.get_shipment(inv.shipment_id), "note": None}  # CT-550's record note really does claim it
+    price = run_rules(inv, lookup.get_po(inv.po_no), shipment)[0]
+    assert price.type.value == "PRICE" and not price.needs_reasoning
+
+
+def test_claim_evidence_points_at_where_the_claim_was(db):
+    f = findings_for("HL-810")["SLA"]
+    claim = [e for e in f.evidence if e.value and "road closure" in str(e.value).lower()]
+    assert claim and (claim[0].source, claim[0].field) in {("invoice", "notes"), ("shipment", "note")}
+
+
+def test_fuel_and_sla_use_the_billed_line_haul_when_under_po_rate(db):
+    cheap = sample("DF-220").model_copy(update={"unit_rate": 900.0, "line_haul": 27000.0, "fuel": 2400.0,
+                                                "subtotal": 29400.0, "gst": 5292.0, "total": 34692.0})
+    f = {x.type.value: x for x in run_rules(cheap, lookup.get_po("PO-604"), lookup.get_shipment("SH-704"))}
+    assert f["FUEL_CAP"].impact_inr == pytest.approx(283.20)  # 2400 - 8% of 27,000 = 240, + GST
+
+
+def test_partly_approved_charge_states_the_right_amount(db):
+    po = {**lookup.get_po("PO-606"), "approved_charges": 1000.0}
+    f = run_rules(sample("FM-071"), po, lookup.get_shipment("SH-706"))
+    charge = [x for x in f if x.type.value == "UNAPPROVED_CHARGE"][0]
+    assert charge.impact_inr == pytest.approx(944.0)
+    assert "₹1,000.00 is approved" in charge.message and "₹800.00 isn't approved" in charge.message
+
+
+def test_negative_or_zero_amounts_fail_validation():
+    bad = sample("HL-810").model_copy(update={"qty": -8.0})
+    assert any("qty must be more than zero" in e for e in validate_node({"invoice": bad})["validation_errors"])
+
+
+def test_half_read_invoice_goes_to_review_instead_of_crashing(db):
+    result = run_invoice(invoice=Invoice(source_file="scan.pdf"))
+    assert result["invoice_id"] == "scan"
+    assert result["decision"].outcome == DecisionType.HUMAN_REVIEW and result["validation_errors"]
+
+
+def test_corrupt_pdf_goes_to_review_instead_of_crashing(db, tmp_path):
+    junk = tmp_path / "upload.pdf"
+    junk.write_bytes(b"this is not a pdf at all")
+    result = run_invoice(source_file=junk)
+    assert result["audit"][0].step == "extract" and "method=failed" in result["audit"][0].output_summary
+    assert result["decision"].outcome == DecisionType.HUMAN_REVIEW
+
+
+# ---- ML risk score ----
+
+def risk_for(stem):
+    inv = sample(stem)
+    return ml_risk.assess(inv, lookup.get_po(inv.po_no), lookup.get_shipment(inv.shipment_id), [])
+
+
+def test_ar401_needs_no_check(db):
+    risk = risk_for("AR-401")
+    assert risk.score < config.ML_RISK_THRESHOLD and not risk.needs_check
+    result = run_invoice(invoice=sample("AR-401"), invoice_id="AR-401")
+    assert result["decision"].outcome == DecisionType.APPROVE and "No check required" in result["decision"].reason
+    assert result["risk"].score == risk.score
+
+
+def test_known_problem_invoices_score_high_with_the_right_reason(db):
+    assert any("fuel is 10.0%" in r for r in risk_for("DF-220").reasons)
+    assert any("extra charges" in r for r in risk_for("FM-071").reasons)
+    assert any("unit rate is +10.0%" in r for r in risk_for("CT-550").reasons)
+    for stem in ("DF-220", "FM-071", "CT-550"):
+        assert risk_for(stem).needs_check, stem
+
+
+def test_fresh_normal_invoices_mostly_score_low():
+    X, vendors = ml_risk.synthetic_normal(n=1500, seed=7)
+    scores = [ml_risk.score(dict(zip(ml_risk.FEATURES, row)), v).score for row, v in zip(X, vendors)]
+    assert sum(s < config.ML_RISK_THRESHOLD for s in scores) / len(scores) >= 0.98
+
+
+def test_rule_clean_but_unusual_goes_to_a_person(db):
+    # fuel at 1% breaks no rule, but nobody bills like that
+    odd = sample("AR-401").model_copy(update={"fuel": 100.0, "subtotal": 10100.0, "gst": 1818.0, "total": 11918.0,
+                                              "source_file": "odd.pdf"})
+    result = run_invoice(invoice=odd)
+    assert result["findings"] == []
+    assert result["decision"].outcome == DecisionType.HUMAN_REVIEW and "looks unusual" in result["decision"].reason
+
+
+def test_full_check_runs_every_step_and_ar401_stays_clean(db):
+    result = run_invoice(invoice=sample("AR-401"), invoice_id="AR-401", full_check=True)
+    assert "explain" in [a.step for a in result["audit"]]
+    assert result["decision"].outcome == DecisionType.APPROVE
+
+
+# ---- JWT login ----
+
+def test_passwords_are_hashed_and_checked(db):
+    stored = auth.hash_password("clerk123")
+    assert stored != "clerk123" and auth.verify_password("clerk123", stored)
+    assert not auth.verify_password("wrong", stored)
+    assert auth.authenticate("approver@demo.in", "approver123")["role"] == "approver"
+    assert auth.authenticate("approver@demo.in", "nope") is None
+
+
+def test_tokens_roles_and_expiry(db):
+    app = FastAPI()
+
+    @app.get("/me")
+    def me(user=Depends(auth.current_user)):
+        return user
+
+    @app.post("/approve")
+    def approve(user=Depends(auth.require_role("approver"))):
+        return {"ok": True, "by": user["email"]}
+
+    client = TestClient(app)
+    clerk = auth.create_token(auth.authenticate("clerk@demo.in", "clerk123"))
+    approver = auth.create_token(auth.authenticate("approver@demo.in", "approver123"))
+
+    def bearer(token):
+        return {"Authorization": f"Bearer {token}"}
+
+    assert client.get("/me").status_code == 401
+    assert client.get("/me", headers=bearer("garbage")).status_code == 401
+    assert client.get("/me", headers=bearer(clerk)).json()["email"] == "clerk@demo.in"
+    assert client.post("/approve", headers=bearer(clerk)).status_code == 403
+    assert client.post("/approve", headers=bearer(approver)).json() == {"ok": True, "by": "approver@demo.in"}
+
+    expired = auth.create_token({"email": "x@demo.in", "name": "x", "role": "approver"}, expires_minutes=-1)
+    assert client.get("/me", headers=bearer(expired)).status_code == 401
