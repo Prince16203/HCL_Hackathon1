@@ -37,12 +37,22 @@ def gst(subtotal_amount, rate=config.GST_RATE) -> Decimal:
     return money(_d(subtotal_amount) * _d(rate))
 
 
+def invoice_total(subtotal_amount, gst_amount) -> Decimal:
+    return money(_d(subtotal_amount) + _d(gst_amount))
+
+
 def fuel_cap(line_haul, pct=config.FUEL_CAP_PCT) -> Decimal:
     return money(_d(line_haul) * _d(pct))
 
 
 def fuel_excess(fuel, line_haul, pct=config.FUEL_CAP_PCT) -> Decimal:
     return max(money(_d(fuel) - fuel_cap(line_haul, pct)), Decimal("0.00"))
+
+
+def pct_of(part, whole) -> Decimal | None:
+    if _d(whole) == 0:
+        return None
+    return money(_d(part) / _d(whole) * 100)
 
 
 def pct_variance(actual, expected) -> Decimal | None:

@@ -1,0 +1,20 @@
+{
+  "vendor": "Juniper Express",
+  "invoice_no": "JE-045",
+  "invoice_date": "07-Dec-2026",
+  "po_no": "PO-610",
+  "shipment_id": "SH-710",
+  "qty": 6.0,
+  "unit_rate": 2000.0,
+  "line_haul": 12000.0,
+  "fuel": 960.0,
+  "other_charge": 0.0,
+  "subtotal": 12960.0,
+  "gst": 2332.8,
+  "total": 15292.8,
+  "notes": [
+    "Vendor note: Shipment file has no receiver-confirmed receipt or POD."
+  ],
+  "source_file": "JE-045.pdf",
+  "channel": null
+}

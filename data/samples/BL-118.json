@@ -1,0 +1,20 @@
+{
+  "vendor": "BrightLine Logistics",
+  "invoice_no": "BL-118",
+  "invoice_date": "07-Dec-2026",
+  "po_no": "PO-602",
+  "shipment_id": "SH-702",
+  "qty": 20.0,
+  "unit_rate": 250.0,
+  "line_haul": 5000.0,
+  "fuel": 400.0,
+  "other_charge": 0.0,
+  "subtotal": 5400.0,
+  "gst": 972.0,
+  "total": 6372.0,
+  "notes": [
+    "Vendor note: Two units marked damaged; disposition is blank."
+  ],
+  "source_file": "BL-118.pdf",
+  "channel": null
+}

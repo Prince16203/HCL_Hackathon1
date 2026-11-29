@@ -2,7 +2,13 @@
 
 A 5-hour, 2-person build. **Person A owns the LLM and graph side. Person B owns the deterministic engine and the app.** The two halves meet in `backend/app/schemas.py`, so that file gets locked first.
 
-**Status:** Phase 0 done. Phase 1 Person B (database, math tools, lookups, 21 tests) is merged to `main`. Two additions agreed after Phase 1, **JWT login** and an **ML risk score**, are described in "Added after Phase 1" below.
+**Status:** Phases 0, 1 and 2 are done for both people and merged to `main` (39 tests). The full graph ran on all 11 PDFs with live Gemini extraction, and every route and ₹ amount matches the table in section 1. Reasoning and explain are Phase 2 placeholders (Person A fills them in Phase 3); the router is already complete. Two additions agreed after Phase 1, **JWT login** and an **ML risk score**, are described in "Added after Phase 1" below.
+
+Where the Phase 2 code differs slightly from the text below:
+- IF-209 at risk is **₹944** (2 × ₹400 + GST), on the same basis as BL-118's ₹590.
+- A validation failure goes validate → router → human_review, so the router stays the only place a decision is made.
+- Fuel cap and SLA credit use the line haul at the PO rate × invoiced qty. Short-delivered units are handled by the QTY finding, so they aren't counted twice.
+- Golden extracted invoices for all 11 PDFs are in `data/samples/`, for testing without the LLM.
 
 ---
 
