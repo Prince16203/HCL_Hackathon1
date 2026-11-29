@@ -1,0 +1,20 @@
+{
+  "vendor": "Apex Roadways",
+  "invoice_no": "AR-401",
+  "invoice_date": "07-Dec-2026",
+  "po_no": "PO-601",
+  "shipment_id": "SH-701",
+  "qty": 10,
+  "unit_rate": 1000.0,
+  "line_haul": 10000.0,
+  "fuel": 800.0,
+  "other_charge": 0.0,
+  "subtotal": 10800.0,
+  "gst": 1944.0,
+  "total": 12744.0,
+  "notes": [
+    "Vendor note: Original and second-channel copy appear in the invoice ledger."
+  ],
+  "source_file": "AR-401.pdf",
+  "channel": null
+}
