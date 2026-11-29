@@ -1,0 +1,20 @@
+{
+  "vendor": "HarborLink Transport",
+  "invoice_no": "HL-810",
+  "invoice_date": "07-Dec-2026",
+  "po_no": "PO-608",
+  "shipment_id": "SH-708",
+  "qty": 8.0,
+  "unit_rate": 1500.0,
+  "line_haul": 12000.0,
+  "fuel": 960.0,
+  "other_charge": 0.0,
+  "subtotal": 12960.0,
+  "gst": 2332.8,
+  "total": 15292.8,
+  "notes": [
+    "Vendor note: Carrier note says “road closure”; customer approval record is not attached."
+  ],
+  "source_file": "HL-810.pdf",
+  "channel": null
+}

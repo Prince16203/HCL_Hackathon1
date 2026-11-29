@@ -1,0 +1,20 @@
+{
+  "vendor": "Frontier Movers",
+  "invoice_no": "FM-071",
+  "invoice_date": "07-Dec-2026",
+  "po_no": "PO-606",
+  "shipment_id": "SH-706",
+  "qty": 12.0,
+  "unit_rate": 1000.0,
+  "line_haul": 12000.0,
+  "fuel": 960.0,
+  "other_charge": 1800.0,
+  "subtotal": 14760.0,
+  "gst": 2656.8,
+  "total": 17416.8,
+  "notes": [
+    "Vendor note: “Waiting fee” is charged; PO does not list the fee."
+  ],
+  "source_file": "FM-071.pdf",
+  "channel": null
+}

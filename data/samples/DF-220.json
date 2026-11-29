@@ -1,0 +1,20 @@
+{
+  "vendor": "Delta Freight",
+  "invoice_no": "DF-220",
+  "invoice_date": "07-Dec-2026",
+  "po_no": "PO-604",
+  "shipment_id": "SH-704",
+  "qty": 30.0,
+  "unit_rate": 1000.0,
+  "line_haul": 30000.0,
+  "fuel": 3000.0,
+  "other_charge": 0.0,
+  "subtotal": 33000.0,
+  "gst": 5940.0,
+  "total": 38940.0,
+  "notes": [
+    "Vendor note: Fuel surcharge is listed as a separate charge."
+  ],
+  "source_file": "DF-220.pdf",
+  "channel": null
+}

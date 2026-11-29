@@ -1,0 +1,20 @@
+{
+  "vendor": "Cedar Transport",
+  "invoice_no": "CT-550",
+  "invoice_date": "07-Dec-2026",
+  "po_no": "PO-603",
+  "shipment_id": "SH-703",
+  "qty": 10.0,
+  "unit_rate": 550.0,
+  "line_haul": 5500.0,
+  "fuel": 440.0,
+  "other_charge": 0.0,
+  "subtotal": 5940.0,
+  "gst": 1069.2,
+  "total": 7009.2,
+  "notes": [
+    "Vendor note: Invoice says “revised rate approved by email”; signed amendment not attached."
+  ],
+  "source_file": "CT-550.pdf",
+  "channel": null
+}

@@ -1,0 +1,20 @@
+{
+  "vendor": "Eastway Carriers",
+  "invoice_no": "EC-944",
+  "invoice_date": "07-Dec-2026",
+  "po_no": "PO-605",
+  "shipment_id": "SH-705",
+  "qty": 20.0,
+  "unit_rate": 1000.0,
+  "line_haul": 20000.0,
+  "fuel": 1600.0,
+  "other_charge": 0.0,
+  "subtotal": 21600.0,
+  "gst": 3888.0,
+  "total": 25488.0,
+  "notes": [
+    "Vendor note: Two delivery timestamps fall on different sides of the 24-hour point."
+  ],
+  "source_file": "EC-944.pdf",
+  "channel": null
+}

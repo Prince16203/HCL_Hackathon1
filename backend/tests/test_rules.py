@@ -8,6 +8,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import config  # noqa: E402
 from app.db import database  # noqa: E402
+from app.graph.builder import run_invoice  # noqa: E402
+from app.llm import client as llm_client  # noqa: E402
+from app.rules.engine import run_rules  # noqa: E402
+from app.schemas import DecisionType, Invoice  # noqa: E402
 from app.tools import lookup_tools as lookup  # noqa: E402
 from app.tools import math_tools as m  # noqa: E402
 
@@ -168,3 +172,162 @@ def test_get_history_finds_earlier_copy(db):
     assert [h["id"] for h in lookup.get_history(None, None, file_hash="abc123")] == ["inv-1"]
     assert lookup.get_history("Delta Freight", "AR-401") == []
     assert lookup.get_history(None, None) == []
+
+
+# ---- phase 2: rules on the 10 cases (golden invoices in data/samples) ----
+
+def sample(stem) -> Invoice:
+    return Invoice.model_validate_json((config.DATA_DIR / "samples" / f"{stem}.json").read_text(encoding="utf-8"))
+
+
+def findings_for(stem, history=()):
+    inv = sample(stem)
+    found = run_rules(inv, lookup.get_po(inv.po_no), lookup.get_shipment(inv.shipment_id), list(history))
+    return {f.type.value: f for f in found}
+
+
+def remember(stem, inv):
+    # phase 3's API does this after each run; tests do it by hand so duplicates can be caught
+    with database.get_conn() as conn:
+        conn.execute("INSERT INTO invoices (id, invoice_no, vendor, po_no, shipment_id, total) VALUES (?, ?, ?, ?, ?, ?)",
+                     (stem, inv.invoice_no, inv.vendor, inv.po_no, inv.shipment_id, inv.total))
+
+
+def test_c01_ar401_is_clean(db):
+    assert findings_for("AR-401") == {}
+
+
+def test_c01_copy_is_a_duplicate(db):
+    remember("AR-401", sample("AR-401"))
+    inv = sample("AR-401_copy")
+    history = lookup.get_history(inv.vendor, inv.invoice_no, exclude_id="AR-401_copy")
+    f = findings_for("AR-401_copy", history)
+    assert list(f) == ["DUPLICATE"]
+    assert f["DUPLICATE"].impact_inr == 12744 and "second channel" in f["DUPLICATE"].message
+
+
+def test_c02_bl118_short_and_damaged(db):
+    f = findings_for("BL-118")
+    assert set(f) == {"QTY", "DAMAGE"}
+    assert f["QTY"].impact_inr == 590 and f["QTY"].needs_reasoning
+    assert f["DAMAGE"].needs_reasoning and f["DAMAGE"].impact_inr == 0
+
+
+def test_c03_ct550_rate_and_fuel(db):
+    f = findings_for("CT-550")
+    assert set(f) == {"PRICE", "FUEL_CAP"}
+    assert f["PRICE"].impact_inr == 590 and f["PRICE"].needs_reasoning  # "approved by email" claim
+    assert f["FUEL_CAP"].impact_inr == pytest.approx(47.20)
+    assert f["PRICE"].impact_inr + f["FUEL_CAP"].impact_inr == pytest.approx(637.20)
+
+
+def test_c04_df220_fuel(db):
+    f = findings_for("DF-220")
+    assert list(f) == ["FUEL_CAP"] and f["FUEL_CAP"].impact_inr == 708
+    assert "10.00%" in f["FUEL_CAP"].message
+
+
+def test_c05_ec944_receiver_time(db):
+    f = findings_for("EC-944")
+    assert list(f) == ["SLA"] and f["SLA"].impact_inr == 800 and not f["SLA"].needs_reasoning
+    assert "carrier's time would give 1" in f["SLA"].message
+    assert {(e.source, e.field) for e in f["SLA"].evidence} >= {("shipment", "receiver_time"), ("shipment", "carrier_time")}
+
+
+def test_c06_fm071_waiting_fee(db):
+    f = findings_for("FM-071")
+    assert list(f) == ["UNAPPROVED_CHARGE"] and f["UNAPPROVED_CHARGE"].impact_inr == 2124
+    assert "Waiting fee" in f["UNAPPROVED_CHARGE"].message
+
+
+def test_c07_gp332_gst_under(db):
+    f = findings_for("GP-332")
+    assert list(f) == ["GST"] and f["GST"].impact_inr == 0
+    assert "under-charged by ₹106.00" in f["GST"].message
+
+
+def test_c08_hl810_late_with_unproven_exception(db):
+    f = findings_for("HL-810")
+    assert list(f) == ["SLA"] and f["SLA"].impact_inr == 480
+    assert f["SLA"].needs_reasoning and "road closure" in f["SLA"].message
+
+
+def test_c09_if209_short_and_damaged(db):
+    f = findings_for("IF-209")
+    assert set(f) == {"QTY", "DAMAGE"}
+    assert f["QTY"].impact_inr == 944  # 2 x 400 + GST, same basis as BL-118
+
+
+def test_c10_je045_no_pod(db):
+    f = findings_for("JE-045")
+    assert list(f) == ["MISSING_EVIDENCE"] and f["MISSING_EVIDENCE"].needs_reasoning
+
+
+def test_every_finding_points_at_real_fields(db):
+    invoice_fields = set(Invoice.model_fields)
+    for stem in ("BL-118", "CT-550", "DF-220", "EC-944", "FM-071", "GP-332", "HL-810", "IF-209", "JE-045"):
+        for f in findings_for(stem).values():
+            assert f.message and f.rule_ref and f.evidence
+            for e in f.evidence:
+                if e.source == "invoice":
+                    assert e.field in invoice_fields, (stem, e.field)
+
+
+# ---- phase 2: the graph end to end ----
+
+EXPECTED = {
+    "AR-401": "APPROVE", "AR-401_copy": "REJECT_DUPLICATE", "BL-118": "HUMAN_REVIEW", "CT-550": "DISPUTE",
+    "DF-220": "DISPUTE", "EC-944": "DISPUTE", "FM-071": "DISPUTE", "GP-332": "HUMAN_REVIEW",
+    "HL-810": "DISPUTE", "IF-209": "HUMAN_REVIEW", "JE-045": "HUMAN_REVIEW",
+}
+
+
+def test_graph_routes_all_11_like_the_plan(db):
+    for stem, expected in EXPECTED.items():
+        inv = sample(stem)
+        result = run_invoice(invoice=inv, invoice_id=stem)
+        remember(stem, inv)
+        assert result["decision"].outcome.value == expected, stem
+        assert result["waiting_for_human"] == (expected == "HUMAN_REVIEW"), stem
+
+
+def test_audit_lists_every_step_in_order(db):
+    steps = lambda stem: [a.step for a in run_invoice(invoice=sample(stem), invoice_id=stem)["audit"]]
+    assert steps("DF-220") == ["validate", "match", "rules", "explain", "router"]
+    assert steps("HL-810") == ["validate", "match", "rules", "reasoning", "explain", "router"]
+
+
+def test_broken_totals_go_to_human_review(db):
+    bad = sample("AR-401").model_copy(update={"total": 13000.0})
+    result = run_invoice(invoice=bad, invoice_id="bad")
+    assert result["validation_errors"] and "total" in result["validation_errors"][0]
+    assert result["decision"].outcome == DecisionType.HUMAN_REVIEW and result["waiting_for_human"]
+    assert [a.step for a in result["audit"]] == ["validate", "router"]
+
+
+def test_missing_fields_go_to_human_review(db):
+    result = run_invoice(invoice=sample("AR-401").model_copy(update={"qty": None}), invoice_id="noqty")
+    assert "qty is missing" in result["validation_errors"]
+    assert result["decision"].outcome == DecisionType.HUMAN_REVIEW
+
+
+def test_unknown_po_and_wrong_vendor(db):
+    unknown = run_invoice(invoice=sample("DF-220").model_copy(update={"po_no": "PO-999"}), invoice_id="x1")
+    assert unknown["decision"].outcome == DecisionType.HUMAN_REVIEW
+    assert any("PO-999" in f.message for f in unknown["findings"])
+
+    wrong = run_invoice(invoice=sample("AR-401").model_copy(update={"vendor": "Someone Else"}), invoice_id="x2")
+    assert wrong["decision"].outcome == DecisionType.HUMAN_REVIEW
+    assert any("belongs to Apex Roadways" in f.message for f in wrong["findings"])
+
+
+def test_pdf_through_the_whole_graph_without_llm(db, monkeypatch):
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "")
+    llm_client.get_llm.cache_clear()
+    try:
+        result = run_invoice(source_file=config.INVOICES_DIR / "DF-220.pdf")
+    finally:
+        llm_client.get_llm.cache_clear()
+    assert result["audit"][0].step == "extract" and "regex_fallback" in result["audit"][0].output_summary
+    assert result["decision"].outcome == DecisionType.DISPUTE
+    assert [f.type.value for f in result["findings"]] == ["FUEL_CAP"]

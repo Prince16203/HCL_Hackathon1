@@ -1,0 +1,20 @@
+{
+  "vendor": "GreenPeak Supply",
+  "invoice_no": "GP-332",
+  "invoice_date": "07-Dec-2026",
+  "po_no": "PO-607",
+  "shipment_id": "SH-707",
+  "qty": 15.0,
+  "unit_rate": 1000.0,
+  "line_haul": 15000.0,
+  "fuel": 1200.0,
+  "other_charge": 0.0,
+  "subtotal": 16200.0,
+  "gst": 2810.0,
+  "total": 19010.0,
+  "notes": [
+    "Vendor note: Invoice tax amount differs from the shared tax rate calculation."
+  ],
+  "source_file": "GP-332.pdf",
+  "channel": null
+}
