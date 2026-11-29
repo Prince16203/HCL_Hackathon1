@@ -1,4 +1,3 @@
-"""Which findings go into a dispute email, and the template version of that email."""
 from app import config
 from app.schemas import Finding, FindingType, Invoice
 

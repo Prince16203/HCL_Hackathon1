@@ -22,7 +22,6 @@ async function req(path, options = {}) {
   const headers = { ...(options.headers || {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) };
   const res = await fetch(BASE + path, { ...options, headers });
   if (res.status === 401 && path !== "/auth/login") {
-    // token missing or expired: drop it and let App show the login page
     session.clear();
     window.dispatchEvent(new Event("logged-out"));
   }

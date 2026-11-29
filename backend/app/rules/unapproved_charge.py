@@ -4,7 +4,6 @@ from app.tools import math_tools as m
 
 
 def _fee_label(invoice) -> str | None:
-    # only take a quoted label from a note that's actually about a fee or charge
     for note in invoice.notes:
         if any(word in note.lower() for word in ("fee", "charge")) and (label := quoted(note)):
             return label

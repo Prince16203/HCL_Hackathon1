@@ -1,5 +1,3 @@
-"""JWT login. Routes use current_user / require_role(...) as FastAPI dependencies, so the user in the audit log
-comes from a signed token and can't be typed in by hand."""
 import hashlib
 import hmac
 import secrets
@@ -14,7 +12,6 @@ from app.db.database import get_conn
 
 ITERATIONS = 200_000
 DEMO_USERS = (
-    # email, name, role, password  (role clerk: view, upload, escalate; approver: also approve and dispute)
     ("clerk@demo.in", "Priya (AP clerk)", "clerk", "clerk123"),
     ("approver@demo.in", "Arjun (AP approver)", "approver", "approver123"),
 )

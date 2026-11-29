@@ -1,4 +1,3 @@
-"""[5] Reasoning node: only runs on findings with needs_reasoning=True."""
 from app.graph.state import InvoiceState
 from app.reasoning.reasoner import reason
 from app.schemas import AuditEvent

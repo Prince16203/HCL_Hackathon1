@@ -1,5 +1,3 @@
-"""[6] Explain + draft: LLM writes the summary and dispute email from findings only.
-A number guard rejects any amount not present in the data; the template is the fallback."""
 import json
 import re
 
@@ -45,7 +43,6 @@ def allowed_numbers(invoice: Invoice, findings: list[Finding]) -> set[float]:
 
 
 def unsupported_numbers(text: str, allowed: set[float]) -> set[float]:
-    """Numbers in LLM text not found in the data. Small integers (counts, %, days) are allowed."""
     return {n for n in _numbers(text) if n not in allowed and not (n.is_integer() and n <= 100)}
 
 
@@ -78,7 +75,6 @@ def llm_explain(invoice: Invoice, findings: list[Finding], items: list[Finding])
 
 
 def explain(invoice: Invoice, findings: list[Finding]):
-    """Returns (summary, dispute_email, method, note)."""
     items = disputable(findings)
     t_summary = template_summary(invoice, findings)
     t_email = template_email(invoice, items) if items else ""

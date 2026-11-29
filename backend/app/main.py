@@ -1,4 +1,3 @@
-"""FastAPI app. Run from backend/:  uvicorn app.main:app --reload --port 8000"""
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -11,7 +10,7 @@ from app.api.routes import router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    service.startup()  # create tables, seed POs/shipments from the Excel on first run, demo users
+    service.startup()
     yield
 
 

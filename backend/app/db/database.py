@@ -52,13 +52,11 @@ def _time(v):
 
 
 def seed(xlsx_path=None) -> tuple[int, int]:
-    """Load the Case Data sheet into purchase_orders and shipments. Safe to run again."""
     init_db()
     df = pd.read_excel(xlsx_path or config.MASTER_XLSX, sheet_name="Case Data")
     pos, ships = [], []
     for _, r in df.iterrows():
         received, receiver = _num(r["Received_Qty"]), _time(r["Receiver_Delivery_Time"])
-        # no approved accessorial charges and no damage disposition anywhere in the sheet
         pos.append((r["PO_No"].strip(), r["Vendor"].strip(), _num(r["PO_Unit_Rate_INR"]), _num(r["PO_Qty"]),
                     _time(r["PO_Due_Time"]), 0.0))
         ships.append((r["Shipment_ID"].strip(), r["PO_No"].strip(), received, _num(r["Damaged_Qty"]), None,

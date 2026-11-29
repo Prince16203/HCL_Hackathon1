@@ -1,4 +1,3 @@
-"""[7] Router node: wraps app.router.router."""
 from app.graph.state import InvoiceState
 from app.router.router import decide
 

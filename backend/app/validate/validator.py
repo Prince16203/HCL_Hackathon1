@@ -1,5 +1,3 @@
-"""[2] Validate + normalize: is the invoice complete and does it add up on its own terms?
-GST vs 18% is NOT checked here; that's a rule finding (GP-332's own arithmetic is fine)."""
 from app.rules import inr
 from app.schemas import Invoice
 from app.tools import math_tools as m
@@ -17,7 +15,6 @@ def validate(inv: Invoice | None) -> list[str]:
     if errors:
         return errors
 
-    # credit notes and negative lines need their own process, not this one
     errors += [f"{field} must be more than zero (got {getattr(inv, field)})"
                for field in MUST_BE_POSITIVE if getattr(inv, field) <= 0]
     errors += [f"{field} can't be negative (got {getattr(inv, field)})"

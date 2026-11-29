@@ -1,4 +1,3 @@
-"""One place to create the chat model (Gemini via LangChain). Swap provider here only."""
 from functools import lru_cache
 from pathlib import Path
 
@@ -13,7 +12,6 @@ def load_prompt(name: str) -> str:
 
 @lru_cache
 def get_llm():
-    """Chat model at temperature 0, or None if no API key (pipeline then uses fallbacks)."""
     if not config.GEMINI_API_KEY:
         return None
     from langchain_google_genai import ChatGoogleGenerativeAI
@@ -27,6 +25,5 @@ def get_llm():
 
 
 def structured(schema):
-    """Model whose output is parsed and validated into `schema` (a Pydantic class)."""
     llm = get_llm()
     return None if llm is None else llm.with_structured_output(schema)

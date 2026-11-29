@@ -1,8 +1,3 @@
-"""Unusual-invoice score. An Isolation Forest learns what a normal invoice looks like from ~2,000 synthetic
-normal invoices built from the real master data (10 real invoices is far too few to train on, and there are
-no labels). Isolation Forest under-scores values beyond anything it saw in training, so every feature is also
-checked against the vendor's normal range and the score is the higher of the two. It never decides money or
-the route, it only says "look closer"."""
 import math
 from functools import lru_cache
 
@@ -17,7 +12,6 @@ from app.tools import math_tools as m
 
 MODEL_VERSION = "iforest-v1"
 SEED = 42
-# feature -> (smallest band width, reason when it's outside the vendor's normal range)
 FEATURES = {
     "fuel_pct": (1.0, "fuel is {v:.1f}% of line haul; normal for {who} is {lo:.1f} to {hi:.1f}%"),
     "rate_var_pct": (1.0, "unit rate is {v:+.1f}% vs the PO rate; normally it matches"),
@@ -59,8 +53,6 @@ def features(inv, po, shipment, history) -> dict[str, float]:
 
 
 def synthetic_normal(n: int = 2000, seed: int = SEED):
-    """PO rate and qty, fuel 5-8% (often right at the 8% cap like the real ones), on time or a few hours early,
-    GST exactly 18%, no extras, POD on file. Small noise so no feature is perfectly constant."""
     rng = np.random.default_rng(seed)
     vendors = pd.read_excel(config.MASTER_XLSX, sheet_name="Case Data")["Vendor"].to_list()
     rows, who = [], []
@@ -81,9 +73,8 @@ def _logit(p):
 def _model():
     X, who = synthetic_normal()
     forest = IsolationForest(n_estimators=200, max_samples=256, random_state=SEED).fit(X)
-    raw = forest.score_samples(X)  # higher = more normal
+    raw = forest.score_samples(X)
     edge, typical = np.percentile(raw, 1), np.median(raw)
-    # scaled so 99% of normal invoices land under the threshold and a typical one around 0.02
     scale = (typical - edge) / (_logit(config.ML_RISK_THRESHOLD) - _logit(0.02))
     bands = {v: (X[[w == v for w in who]].min(axis=0), X[[w == v for w in who]].max(axis=0)) for v in set(who)}
     bands[None] = (X.min(axis=0), X.max(axis=0))
@@ -97,7 +88,7 @@ def score(feats: dict[str, float], vendor: str | None = None) -> RiskScore:
     s = forest.score_samples(x.reshape(1, -1))[0]
     forest_risk = 1 / (1 + math.exp(-(_logit(config.ML_RISK_THRESHOLD) + (edge - s) / scale)))
 
-    outside = []  # (how far outside the normal range, in band widths, reason)
+    outside = []
     for i, (name, (min_width, text)) in enumerate(FEATURES.items()):
         gap = max(x[i] - hi[i], lo[i] - x[i], 0.0) / max(hi[i] - lo[i], min_width)
         if gap > 0:

@@ -11,7 +11,7 @@ def _price(invoice, po, shipment):
     if not po or invoice.unit_rate is None or invoice.qty is None:
         return None
     if m.money_diff(invoice.unit_rate, po["unit_rate"]) <= 0:
-        return None  # billing below the PO rate isn't our problem
+        return None
 
     over = m.line_total(invoice.qty, invoice.unit_rate) - m.line_total(invoice.qty, po["unit_rate"])
     claim, claim_ev = find_claim(invoice, shipment, APPROVAL_CLAIMS)
@@ -39,7 +39,6 @@ def _quantity(invoice, po, shipment):
     if invoice.qty is None:
         return None
     if shipment and shipment.get("received_qty") is None:
-        # no receiver-accepted quantity: we can't check what we're paying for, so don't guess
         return Finding(
             type=FindingType.MISSING_EVIDENCE,
             severity=Severity.HIGH,
@@ -73,7 +72,6 @@ def _quantity(invoice, po, shipment):
                 f"({inr(at_risk)} before GST) may not be payable.",
         evidence=evidence,
         impact_inr=float(m.impact_with_gst(at_risk)),
-        # with damaged units in the picture we can't tell what's payable until there's a disposition
         needs_reasoning=damaged > 0,
         rule_ref=CLAUSES["quantity"],
     )

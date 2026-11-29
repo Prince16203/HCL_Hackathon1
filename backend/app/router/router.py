@@ -1,4 +1,3 @@
-"""[7] Router: business policy as code. This is the only place a decision gets made."""
 from app import config
 from app.rules import inr
 from app.schemas import Decision, DecisionType, Finding, FindingType, RiskScore
@@ -24,10 +23,9 @@ def decide(findings: list[Finding], validation_errors: list[str], risk: RiskScor
         kinds = ", ".join(dict.fromkeys(f.type.value for f in money))
         return Decision(outcome=DecisionType.DISPUTE, reason=f"Recover {inr(total)} ({kinds}).")
 
-    if findings:  # e.g. GST under-charged: nothing to recover, but someone needs a corrected invoice
+    if findings:
         return Decision(outcome=DecisionType.HUMAN_REVIEW, reason=findings[0].message)
 
-    # no rule fired: the ML score only decides whether a person should take a closer look
     if risk is not None and risk.needs_check:
         return Decision(outcome=DecisionType.HUMAN_REVIEW,
                         reason=f"No rule fired, but it looks unusual (risk {risk.score:.2f}): " + "; ".join(risk.reasons))

@@ -6,7 +6,6 @@ from pydantic import BaseModel, Field
 
 
 class Invoice(BaseModel):
-    # all optional so a half-read PDF still parses; validate decides what's missing
     vendor: str | None = None
     invoice_no: str | None = None
     invoice_date: str | None = None
@@ -20,9 +19,9 @@ class Invoice(BaseModel):
     subtotal: float | None = None
     gst: float | None = None
     total: float | None = None
-    notes: list[str] = Field(default_factory=list)  # "Vendor note: ..." / "Intake note: ..." as printed
+    notes: list[str] = Field(default_factory=list)
     source_file: str | None = None
-    channel: str | None = None  # "second channel" on AR-401_copy
+    channel: str | None = None
 
 
 class FindingType(str, Enum):
@@ -55,7 +54,7 @@ class Finding(BaseModel):
     message: str = ""
     evidence: list[Evidence] = Field(default_factory=list)
     impact_inr: float = 0.0
-    confidence: float = 1.0  # 1.0 for a rule with full evidence, reasoning lowers it for fuzzy claims
+    confidence: float = 1.0
     needs_reasoning: bool = False
     rule_ref: str = ""
 
@@ -73,7 +72,7 @@ class Decision(BaseModel):
 
 
 class RiskScore(BaseModel):
-    score: float  # 0 to 1, how unusual the invoice looks for this vendor
+    score: float
     needs_check: bool
     reasons: list[str] = Field(default_factory=list)
     model_version: str = ""
@@ -91,4 +90,4 @@ class AuditEvent(BaseModel):
 class ActionRequest(BaseModel):
     action: Literal["approve", "dispute", "escalate"]
     comment: str = ""
-    user: str = ""  # ignored, the user comes from the JWT
+    user: str = ""

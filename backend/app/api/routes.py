@@ -1,4 +1,3 @@
-"""REST API for the React app. Everything except /auth/login needs a JWT (Authorization: Bearer <token>)."""
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -19,7 +18,7 @@ class LoginRequest(BaseModel):
 
 
 class RunRequest(BaseModel):
-    filename: str  # a file already in data/invoices, e.g. "DF-220.pdf"
+    filename: str
 
 
 @router.post("/auth/login")
@@ -37,7 +36,7 @@ def me(user: dict = Depends(auth.current_user)):
 
 @router.post("/invoices", dependencies=signed_in)
 async def upload_invoice(file: UploadFile = File(...)):
-    name = Path(file.filename or "").name  # drops any folder part, so nothing lands outside uploads/
+    name = Path(file.filename or "").name
     if not name.lower().endswith(".pdf"):
         raise HTTPException(400, "Only PDF invoices are accepted")
     data = await file.read()
@@ -87,7 +86,6 @@ def get_invoice(invoice_id: str):
 def act(invoice_id: str, req: ActionRequest, user: dict = Depends(auth.current_user)):
     if req.action in ("approve", "dispute") and user["role"] != "approver":
         raise HTTPException(403, "Only an approver can approve or dispute; a clerk can escalate")
-    # who did it comes from the signed token, never from the request body
     d = service.take_action(invoice_id, req.action, req.comment, user["email"])
     if d is None:
         raise HTTPException(404, "Invoice not found")

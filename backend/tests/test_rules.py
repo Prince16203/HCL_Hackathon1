@@ -6,18 +6,18 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fastapi import Depends, FastAPI  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
 
-from app import auth, config  # noqa: E402
-from app.db import database  # noqa: E402
-from app.graph.builder import run_invoice  # noqa: E402
-from app.llm import client as llm_client  # noqa: E402
-from app.rules.engine import run_rules  # noqa: E402
-from app.schemas import DecisionType, Invoice  # noqa: E402
-from app.tools import lookup_tools as lookup, math_tools as m, ml_risk  # noqa: E402
+from app import auth, config
+from app.db import database
+from app.graph.builder import run_invoice
+from app.llm import client as llm_client
+from app.rules.engine import run_rules
+from app.schemas import DecisionType, Invoice
+from app.tools import lookup_tools as lookup, math_tools as m, ml_risk
 
-EXPECTED = {  # plan.md section 1
+EXPECTED = {
     "AR-401": "APPROVE", "AR-401_copy": "REJECT_DUPLICATE", "BL-118": "HUMAN_REVIEW", "CT-550": "DISPUTE",
     "DF-220": "DISPUTE", "EC-944": "DISPUTE", "FM-071": "DISPUTE", "GP-332": "HUMAN_REVIEW",
     "HL-810": "DISPUTE", "IF-209": "HUMAN_REVIEW", "JE-045": "HUMAN_REVIEW",
@@ -27,7 +27,7 @@ IMPACT = {"BL-118": 590, "CT-550": 637.20, "DF-220": 708, "EC-944": 800, "FM-071
 
 @pytest.fixture(autouse=True)
 def no_llm(monkeypatch):
-    monkeypatch.setattr(config, "GEMINI_API_KEY", "")  # tests never call Gemini, fallbacks only
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "")
     llm_client.get_llm.cache_clear()
     yield
     llm_client.get_llm.cache_clear()
@@ -62,10 +62,8 @@ def run_all():
     return out
 
 
-# ---- math ----
-
 def test_math():
-    assert m.sla_periods("12-Dec-2026 17:00", "13-Dec-2026 17:20") == 2  # started periods count
+    assert m.sla_periods("12-Dec-2026 17:00", "13-Dec-2026 17:20") == 2
     assert m.sla_periods("12-Dec-2026 17:00", "13-Dec-2026 16:50") == 1
     assert m.sla_periods("12-Dec-2026 17:00", "13-Dec-2026 17:00") == 1
     assert m.sla_periods("12-Dec-2026 17:00", "2026-12-13T17:00:10") == 2
@@ -77,16 +75,12 @@ def test_math():
     assert m.line_total(0.1, 3) == Decimal("0.30") and m.money(2.675) == Decimal("2.68")
 
 
-# ---- database ----
-
 def test_seed_and_lookups(db):
-    assert database.seed() == (10, 10)  # safe to run twice
+    assert database.seed() == (10, 10)
     assert lookup.get_po(" po-603 ")["unit_rate"] == 500 and lookup.get_po("PO-999") is None
-    assert lookup.get_shipment("SH-710")["pod_present"] is False  # JE-045 has no POD
+    assert lookup.get_shipment("SH-710")["pod_present"] is False
     assert lookup.get_shipment("SH-705")["receiver_time"] == "2026-12-13T17:20"
 
-
-# ---- the 11 sample invoices end to end ----
 
 def test_all_11_like_the_plan(db):
     results = run_all()
@@ -110,17 +104,13 @@ def test_pdf_path_without_llm(db):
     assert "regex_fallback" in r["audit"][0].output_summary and r["decision"].outcome == DecisionType.DISPUTE
 
 
-# ---- duplicates ----
-
 def test_duplicates(db):
     run_all()
     assert run_invoice(invoice=sample("AR-401"), invoice_id="AR-401")["decision"].outcome == DecisionType.APPROVE
-    assert run_invoice(invoice=sample("AR-401_copy"))["decision"].outcome == DecisionType.REJECT_DUPLICATE  # id from the file
+    assert run_invoice(invoice=sample("AR-401_copy"))["decision"].outcome == DecisionType.REJECT_DUPLICATE
     retyped = run_invoice(invoice=sample("EC-944", invoice_no="EC-944A", source_file="EC-944A.pdf"))
     assert retyped["decision"].outcome == DecisionType.REJECT_DUPLICATE and len(retyped["findings"]) == 1
 
-
-# ---- things that must go to a person instead of a silent approve or a crash ----
 
 def test_missing_or_broken_data_goes_to_review(db, tmp_path):
     with database.get_conn() as conn:
@@ -144,13 +134,11 @@ def test_claims_and_edge_amounts(db):
     no_claim = rules_for(sample("EC-944", notes=["Vendor note: No exception claimed; delivered late."]))[0]
     assert no_claim.type.value == "SLA" and not no_claim.needs_reasoning
     cheap = sample("DF-220", unit_rate=900.0, line_haul=27000.0, fuel=2400.0, subtotal=29400.0, gst=5292.0, total=34692.0)
-    assert rules_for(cheap)[0].impact_inr == pytest.approx(283.20)  # fuel cap on the billed line haul
+    assert rules_for(cheap)[0].impact_inr == pytest.approx(283.20)
     po = {**lookup.get_po("PO-606"), "approved_charges": 1000.0}
     charge = run_rules(sample("FM-071"), po, lookup.get_shipment("SH-706"))[0]
     assert charge.impact_inr == pytest.approx(944.0) and "₹800.00 isn't approved" in charge.message
 
-
-# ---- ML risk score ----
 
 def test_ml_risk(db):
     risk = lambda stem: ml_risk.assess(sample(stem), lookup.get_po(sample(stem).po_no),
@@ -165,12 +153,10 @@ def test_ml_risk(db):
     assert sum(s < config.ML_RISK_THRESHOLD for s in scores) / len(scores) >= 0.98
 
     odd = run_invoice(invoice=sample("AR-401", fuel=100.0, subtotal=10100.0, gst=1818.0, total=11918.0, source_file="odd.pdf"))
-    assert odd["findings"] == [] and "looks unusual" in odd["decision"].reason  # no rule broken, still unusual
+    assert odd["findings"] == [] and "looks unusual" in odd["decision"].reason
     full = run_invoice(invoice=sample("AR-401"), invoice_id="AR-401", full_check=True)
     assert "explain" in [a.step for a in full["audit"]] and full["decision"].outcome == DecisionType.APPROVE
 
-
-# ---- JWT ----
 
 def test_jwt(db):
     app = FastAPI()

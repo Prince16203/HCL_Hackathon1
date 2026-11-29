@@ -5,12 +5,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
 
-from app import config  # noqa: E402
-from app.api import service  # noqa: E402
-from app.llm import client as llm_client  # noqa: E402
-from app.main import app  # noqa: E402
+from app import config
+from app.api import service
+from app.llm import client as llm_client
+from app.main import app
 
 
 @pytest.fixture
@@ -43,7 +43,6 @@ def test_full_flow(client):
     assert ar["risk"]["score"] < 0.15 and ar["po"]["po_no"] == "PO-601"
     assert "Dear Delta Freight" in c.get("/invoices/DF-220", headers=A).json()["dispute_email"]
 
-    # roles: a clerk can only escalate, and the user always comes from the token
     assert c.post("/invoices/BL-118/action", headers=C, json={"action": "approve"}).status_code == 403
     assert c.post("/invoices/JE-045/action", headers=C, json={"action": "escalate"}).json()["status"] == "ESCALATED"
     ok = c.post("/invoices/BL-118/action", headers=A, json={"action": "approve", "user": "someone-else"}).json()

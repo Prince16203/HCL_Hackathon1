@@ -5,8 +5,6 @@ from app.tools import math_tools as m
 
 
 def approved_line_haul(invoice, po):
-    """Line haul the fuel cap and SLA credit are based on: what was billed, but never more than the PO rate
-    allows, so an inflated rate can't inflate the allowed fuel or the credit base."""
     billed = m.money(invoice.line_haul) if invoice.line_haul is not None else None
     if po and invoice.qty is not None:
         at_po_rate = m.line_total(invoice.qty, po["unit_rate"])

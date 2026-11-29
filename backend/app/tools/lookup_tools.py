@@ -1,7 +1,5 @@
 from app.db.database import get_conn
 
-# Missing data returns None / [] instead of raising: a missing PO or POD is a finding, not a crash.
-
 
 def _key(value: str | None) -> str | None:
     return value.strip().upper() if value and value.strip() else None
@@ -40,8 +38,6 @@ def get_invoice(invoice_id: str | None) -> dict | None:
 def get_history(vendor: str | None, invoice_no: str | None, file_hash: str | None = None,
                 exclude_id: str | None = None, po_no: str | None = None, total: float | None = None,
                 before_seq: int | None = None, tolerance: float = 1.0) -> list[dict]:
-    """Invoices already on file that look like the same bill: same vendor + invoice number, the exact same
-    file, or same vendor + PO + amount (a re-typed invoice number). before_seq keeps only ones received earlier."""
     if not (vendor and (invoice_no or po_no)) and not file_hash:
         return []
     with get_conn() as conn:

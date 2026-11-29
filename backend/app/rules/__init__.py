@@ -14,7 +14,6 @@ CLAUSES = {
     "duplicate": "Each invoice is paid once (duplicate submission check).",
 }
 
-# free-text claims the contract cares about. A claim is never evidence; it only flags the finding for reasoning.
 APPROVAL_CLAIMS = ("approved by email", "approval by email", "approved via email", "email approval",
                    "revised rate", "verbal approval", "approved on call", "approved over phone")
 EXCEPTION_CLAIMS = ("road closure", "road closed", "bad weather", "weather delay", "due to weather", "heavy rain",
@@ -37,8 +36,6 @@ def units(qty) -> str:
 
 
 def find_claim(invoice, shipment, claims):
-    """First claim mentioned in the invoice notes or the shipment note, as (claim, evidence).
-    Whole words only, and "no exception claimed" style negations don't count."""
     sources = [("invoice", "notes", note) for note in invoice.notes]
     if shipment and shipment.get("note"):
         sources.append(("shipment", "note", shipment["note"]))

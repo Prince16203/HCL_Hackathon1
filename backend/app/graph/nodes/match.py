@@ -1,4 +1,3 @@
-"""[3] Match node: wraps app.match.matcher."""
 from app.graph.state import InvoiceState
 from app.match.matcher import match
 

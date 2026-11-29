@@ -12,7 +12,7 @@ def _hm(hours: float) -> str:
 
 def check(invoice, po, shipment, history) -> list[Finding]:
     if not po or not shipment:
-        return []  # match already raised MISSING_EVIDENCE for these
+        return []
 
     due, receiver, carrier = po["due_time"], shipment.get("receiver_time"), shipment.get("carrier_time")
     if receiver is None:
@@ -57,7 +57,7 @@ def check(invoice, po, shipment, history) -> list[Finding]:
             ev("contract", "sla", f"{config.SLA_CREDIT_PCT:.0%} of line haul per started 24h"),
             *([claim_ev] if claim_ev else []),
         ],
-        impact_inr=float(credit),  # pre-tax credit, GST not adjusted (plan assumption 2)
+        impact_inr=float(credit),
         needs_reasoning=bool(claim),
         rule_ref=CLAUSES["sla"] + (" " + CLAUSES["exceptions"] if claim else ""),
     )]

@@ -1,4 +1,3 @@
-"""Runs the graph for an invoice and saves the result to SQLite (invoices, findings, audit_log, actions)."""
 import hashlib
 import json
 from pathlib import Path
@@ -42,7 +41,6 @@ def process_file(path: Path, invoice_id: str | None = None, full_check: bool = F
     status = "PENDING_REVIEW" if s["waiting_for_human"] else (decision.outcome.value if decision else "ERROR")
     get = lambda k: getattr(inv, k) if inv else None
     with get_conn() as conn:
-        # updated in place, never deleted: the row's position is how the duplicate check knows the original came first
         conn.execute(
             "INSERT INTO invoices (id, invoice_no, vendor, po_no, shipment_id, total, hash, status, payload) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET invoice_no=excluded.invoice_no, "
@@ -54,7 +52,6 @@ def process_file(path: Path, invoice_id: str | None = None, full_check: bool = F
         conn.executemany("INSERT INTO findings (invoice_id, type, severity, impact_inr, confidence, payload) VALUES (?, ?, ?, ?, ?, ?)",
                          [(invoice_id, f["type"], f["severity"], f["impact_inr"], f["confidence"], json.dumps(f))
                           for f in detail["findings"]])
-        # the audit log only grows: a re-run or full check goes after the earlier run, not over it
         conn.executemany(AUDIT_SQL, [(invoice_id, a.step, a.actor, a.input_summary, a.output_summary, a.timestamp.isoformat())
                                      for a in s.get("audit") or []])
     return get_detail(invoice_id)
@@ -64,7 +61,6 @@ def process_all() -> list[dict]:
     with get_conn() as conn:
         for t in ("findings", "audit_log", "actions", "invoices"):
             conn.execute(f"DELETE FROM {t}")
-    # sorted, so AR-401.pdf is filed before AR-401_copy.pdf and the copy is the one caught as a duplicate
     return [process_file(p) for p in sorted(config.INVOICES_DIR.glob("*.pdf"))]
 
 
@@ -112,7 +108,7 @@ def take_action(invoice_id: str, action: str, comment: str, user: str) -> dict |
     event = AuditEvent(invoice_id=invoice_id, step="human_action", actor="user",
                        input_summary=f"{user}: {action}", output_summary=comment or f"status -> {status}")
     thread = {"configurable": {"thread_id": d["thread_id"]}}
-    try:  # resume the paused run if this process still has it; after a restart the action is still saved below
+    try:
         if d.get("waiting_for_human") and graph.get_state(thread).next:
             graph.update_state(thread, {"audit": [event]})
             graph.invoke(None, thread)

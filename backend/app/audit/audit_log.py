@@ -11,7 +11,6 @@ def _input_summary(state) -> str:
 
 
 def audited(step: str, actor: str = "system", describe=None):
-    """Wrap a graph node so it appends one AuditEvent. Nodes that log themselves (extract) are left alone."""
     def wrap(fn):
         @functools.wraps(fn)
         def node(state):

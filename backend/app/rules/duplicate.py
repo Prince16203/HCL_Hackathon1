@@ -14,7 +14,7 @@ def _why(invoice, earlier) -> str:
 def check(invoice, po, shipment, history) -> list[Finding]:
     if not history:
         return []
-    first = history[0]  # match only passes invoices that arrived before this one
+    first = history[0]
     channel = f" This copy came in via the {invoice.channel}." if invoice.channel else ""
     return [Finding(
         type=FindingType.DUPLICATE,

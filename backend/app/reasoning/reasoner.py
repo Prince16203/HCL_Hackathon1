@@ -1,5 +1,3 @@
-"""[5] Reasoning logic: classify findings that depend on free-text notes.
-The LLM may only classify and set confidence. It can never change impact_inr or delete a finding."""
 import json
 from typing import Literal
 
@@ -14,7 +12,6 @@ Classification = Literal[
     "MISSING_EVIDENCE", "CONFLICTING_RECORDS", "DOCUMENTED_EXCEPTION", "OTHER",
 ]
 
-# Below config.LLM_CONFIDENCE_THRESHOLD (0.7) the router sends the invoice to a human.
 ACTIONABLE_CONFIDENCE = {
     "UNVERIFIED_APPROVAL_CLAIM": 0.9,
     "EXCEPTION_WITHOUT_WRITTEN_APPROVAL": 0.8,
@@ -40,13 +37,12 @@ class ReasoningOutput(BaseModel):
 
 def _notes(invoice: Invoice | None, shipment: dict | None) -> list[str]:
     notes = list(invoice.notes) if invoice else []
-    if shipment and shipment.get("note"):  # the shipments table column is "note"
+    if shipment and shipment.get("note"):
         notes.append(f"Record note: {shipment['note']}")
     return notes
 
 
 def rule_based(f: Finding, notes: list[str]) -> Assessment:
-    """Deterministic fallback when the LLM is unavailable. Keyword + finding type."""
     text = " ".join(notes + [f.message]).lower()
     if f.type == FindingType.MISSING_EVIDENCE or "pod" in text or "not recorded" in text:
         c, r = "MISSING_EVIDENCE", "Required receiver-confirmed record is missing, so the check cannot be completed."
@@ -80,7 +76,6 @@ def llm_assess(targets: list[Finding], notes: list[str], po: dict | None, shipme
 
 
 def apply(f: Finding, a: Assessment) -> Finding:
-    """Merge the assessment into the finding under code-enforced limits."""
     llm_conf = max(0.0, min(1.0, a.confidence))
     conf = min(ACTIONABLE_CONFIDENCE[a.classification], max(llm_conf, 0.3))
     if a.evidence_present and a.classification != "DOCUMENTED_EXCEPTION":
@@ -89,12 +84,10 @@ def apply(f: Finding, a: Assessment) -> Finding:
         "confidence": round(conf, 2),
         "message": f"{f.message} | Reasoning: {a.classification}: {a.rationale}".strip(" |"),
         "needs_reasoning": False,
-        # impact_inr is deliberately untouched
     })
 
 
 def reason(findings: list[Finding], invoice: Invoice | None, po: dict | None, shipment: dict | None):
-    """Returns (updated_findings, ambiguous_findings, method, error)."""
     targets = [f for f in findings if f.needs_reasoning]
     if not targets:
         return findings, [], "skipped", ""

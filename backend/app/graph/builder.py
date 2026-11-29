@@ -18,7 +18,6 @@ from app.graph.nodes.validate import validate_node
 from app.graph.state import InvoiceState
 from app.schemas import DecisionType
 
-# the checkpointer only reloads types it's told about (needed to pause for human review and resume)
 STATE_TYPES = ["Invoice", "Finding", "FindingType", "Severity", "Evidence", "Decision", "DecisionType", "AuditEvent", "RiskScore"]
 
 
@@ -46,12 +45,12 @@ def _after_ml(state):
         return "reasoning"
     if state.get("findings") or state.get("full_check"):
         return "explain"
-    return "router"  # fast path: nothing fired, no LLM call needed
+    return "router"
 
 
 def build_graph(checkpointer=None):
     g = StateGraph(InvoiceState)
-    g.add_node("extract", extract_node)  # extract, reasoning and explain log their own audit events
+    g.add_node("extract", extract_node)
     g.add_node("validate", audited("validate", describe=_said_validate)(validate_node))
     g.add_node("match", audited("match", describe=_said_match)(match_node))
     g.add_node("rules", audited("rules", describe=_said_rules)(rules_node))
@@ -61,10 +60,8 @@ def build_graph(checkpointer=None):
     g.add_node("router", audited("router", describe=lambda out, s: f"{out['decision'].outcome.value}: {out['decision'].reason}")(router_node))
     g.add_node("human_review", audited("human_review", actor="user", describe=lambda out, s: "reviewer action recorded")(human_review_node))
 
-    # skip extraction when the invoice is already known (tests, re-runs)
     g.add_conditional_edges(START, lambda s: "validate" if s.get("invoice") is not None else "extract", ["extract", "validate"])
     g.add_edge("extract", "validate")
-    # failures go through the router too, so it stays the only place a decision is made
     g.add_conditional_edges("validate", lambda s: "router" if s.get("validation_errors") else "match", ["match", "router"])
     g.add_edge("match", "rules")
     g.add_edge("rules", "ml_score")
@@ -82,7 +79,6 @@ graph = build_graph()
 
 
 def default_id(source_file=None, invoice=None) -> str:
-    # the file name, not the invoice number: a duplicate copy has the same invoice number as its original
     if source_file:
         return Path(source_file).stem
     if invoice is not None and invoice.source_file:
@@ -91,8 +87,6 @@ def default_id(source_file=None, invoice=None) -> str:
 
 
 def run_invoice(source_file=None, invoice=None, invoice_id: str | None = None, full_check: bool = False) -> dict:
-    """Run one invoice: a PDF path, or an already-extracted Invoice to skip [1].
-    full_check=True skips the fast path, so even a clean low-risk invoice goes through every step."""
     invoice_id = invoice_id or default_id(source_file, invoice)
     thread = {"configurable": {"thread_id": f"{invoice_id}-{uuid4().hex[:8]}"}}
     state = {"invoice_id": invoice_id, "source_file": str(source_file or ""), "raw_text": "", "invoice": invoice,

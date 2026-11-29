@@ -7,7 +7,6 @@ CENT = Decimal("0.01")
 
 
 def _d(value) -> Decimal:
-    # go through str so 0.1 stays 0.1 instead of 0.1000000000000000055...
     return value if isinstance(value, Decimal) else Decimal(str(value))
 
 
@@ -15,8 +14,6 @@ def money(value) -> Decimal:
     return _d(value).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-# Invoice amounts arrive as floats (schemas.py). Compare through these, never with == or -
-# directly: Decimal("1069.20") == 1069.2 is False because the float isn't exact.
 def money_diff(a, b) -> Decimal:
     return money(a) - money(b)
 
@@ -83,8 +80,6 @@ def hours_late(due, delivered) -> float | None:
 
 
 def sla_periods(due, delivered, hours=config.SLA_PERIOD_HOURS) -> int | None:
-    # every *started* period counts, so 24h20m late is 2 periods, not 1.
-    # done on the exact timedelta: rounding hours first would lose a period at 24h + a few seconds
     due, delivered = parse_time(due), parse_time(delivered)
     if due is None or delivered is None:
         return None

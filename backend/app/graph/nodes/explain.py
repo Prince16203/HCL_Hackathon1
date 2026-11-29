@@ -1,4 +1,3 @@
-"""[6] Explain + draft node: summary for AP and a dispute email for the vendor."""
 from app.explain.explainer import explain
 from app.graph.state import InvoiceState
 from app.schemas import AuditEvent

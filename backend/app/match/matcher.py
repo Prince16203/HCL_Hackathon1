@@ -1,4 +1,3 @@
-"""[3] Match: invoice <-> PO <-> shipment <-> earlier invoices. Missing records become findings, not errors."""
 import hashlib
 from pathlib import Path
 
@@ -22,8 +21,6 @@ def match(inv: Invoice, invoice_id: str | None = None, source_file: str | None =
     po = get_po(inv.po_no)
     shipment = get_shipment(inv.shipment_id)
 
-    # only invoices received *before* this one can make it a duplicate, otherwise re-checking the
-    # original after its copy is on file would reject the original
     own = get_invoice(invoice_id)
     history = get_history(inv.vendor, inv.invoice_no, file_hash=_file_hash(source_file),
                           exclude_id=invoice_id, po_no=inv.po_no, total=inv.total,
@@ -36,7 +33,7 @@ def match(inv: Invoice, invoice_id: str | None = None, source_file: str | None =
     elif inv.vendor and po["vendor"].strip().lower() != inv.vendor.strip().lower():
         findings.append(_missing(f"PO {po['po_no']} belongs to {po['vendor']}, not {inv.vendor}.",
                                  ev("invoice", "vendor", inv.vendor), ev("po", "vendor", po["vendor"])))
-        po = None  # someone else's PO; don't price this invoice against it
+        po = None
 
     if shipment is None:
         findings.append(_missing(f"No shipment record {inv.shipment_id} on file.",

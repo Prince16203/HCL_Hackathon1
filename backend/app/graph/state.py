@@ -16,8 +16,8 @@ class InvoiceState(TypedDict):
     findings: list[Finding]
     ambiguous: list[Finding]
     risk: RiskScore | None
-    full_check: bool  # "Run full check anyway": no fast path even when nothing fired
+    full_check: bool
     summary: str
     dispute_email: str
     decision: Decision | None
-    audit: Annotated[list[AuditEvent], operator.add]  # nodes can only append
+    audit: Annotated[list[AuditEvent], operator.add]

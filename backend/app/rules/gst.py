@@ -24,7 +24,6 @@ def check(invoice, po, shipment, history) -> list[Finding]:
             impact_inr=float(diff),
             rule_ref=CLAUSES["tax"],
         )]
-    # under-charged: we wouldn't overpay, but the tax invoice is wrong and needs correcting
     return [Finding(
         type=FindingType.GST,
         severity=Severity.MEDIUM,

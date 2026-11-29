@@ -10,7 +10,6 @@ export default function DecisionBadge({ value }) {
   return <span className="badge" style={{ background: COLORS[value] || "var(--grey)" }}>{value.replaceAll("_", " ")}</span>;
 }
 
-// ML "unusual invoice" score, 0 to 1. Under 0.15 means no check needed.
 export function RiskBadge({ score, needsCheck }) {
   if (score == null) return <span className="muted">-</span>;
   const check = needsCheck ?? score >= 0.15;

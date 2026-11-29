@@ -1,5 +1,3 @@
-"""Extraction logic: PDF -> text (pdfplumber) -> Gemini structured output -> validated Invoice.
-If the LLM is unavailable or fails, a regex parser for the 'Label  Value' layout takes over."""
 import re
 from pathlib import Path
 
@@ -8,7 +6,7 @@ import pdfplumber
 from app.llm.client import load_prompt, structured
 from app.schemas import Invoice
 
-FIELDS = {  # printed label -> Invoice field
+FIELDS = {
     "Vendor": "vendor", "Invoice number": "invoice_no", "Invoice date": "invoice_date",
     "PO number": "po_no", "Shipment ID": "shipment_id", "Quantity": "qty",
     "Unit rate": "unit_rate", "Line haul": "line_haul", "Fuel surcharge": "fuel",
@@ -53,7 +51,6 @@ def llm_extract(text: str) -> Invoice | None:
 
 
 def _finish(inv: Invoice, path: Path) -> Invoice:
-    """Deterministic post-processing the LLM must not decide."""
     inv.source_file = path.name
     if inv.other_charge is None:
         inv.other_charge = 0.0
@@ -63,7 +60,6 @@ def _finish(inv: Invoice, path: Path) -> Invoice:
 
 
 def extract_invoice(path: Path) -> tuple[Invoice, str, str, str]:
-    """Returns (invoice, raw_text, method, error). method is 'llm' or 'regex_fallback'."""
     path = Path(path)
     text = pdf_to_text(path)
     method, error = "llm", ""
@@ -71,6 +67,6 @@ def extract_invoice(path: Path) -> tuple[Invoice, str, str, str]:
         inv = llm_extract(text)
         if inv is None:
             method, inv = "regex_fallback", regex_extract(text)
-    except Exception as e:  # LLM down, quota, timeout, invalid JSON
+    except Exception as e:
         method, error, inv = "regex_fallback", f"{type(e).__name__}: {e}"[:200], regex_extract(text)
     return _finish(inv, path), text, method, error
