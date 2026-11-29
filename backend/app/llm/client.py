@@ -21,8 +21,8 @@ def get_llm():
         model=config.LLM_MODEL,
         google_api_key=config.GEMINI_API_KEY,
         temperature=0,
-        max_retries=2,
-        timeout=60,
+        max_retries=1,
+        timeout=30,
     )
 
 
