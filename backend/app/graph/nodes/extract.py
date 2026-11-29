@@ -1,4 +1,4 @@
-"""[1] Extract node: wraps app.extract.extractor and writes an audit event."""
+""" Extract node wraps app.extract.extractor and writes an audit event."""
 from pathlib import Path
 
 from app.extract.extractor import extract_invoice
