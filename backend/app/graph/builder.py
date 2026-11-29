@@ -19,44 +19,26 @@ from app.graph.state import InvoiceState
 from app.schemas import DecisionType
 
 # the checkpointer only reloads types it's told about (needed to pause for human review and resume)
-STATE_TYPES = ["Invoice", "Finding", "FindingType", "Severity", "Evidence", "Decision", "DecisionType", "AuditEvent",
-               "RiskScore"]
+STATE_TYPES = ["Invoice", "Finding", "FindingType", "Severity", "Evidence", "Decision", "DecisionType", "AuditEvent", "RiskScore"]
 
 
-def _checkpointer():
-    return InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=[("app.schemas", t) for t in STATE_TYPES]))
+def _said_validate(out, s):
+    return "totals add up" if not out["validation_errors"] else "; ".join(out["validation_errors"])
 
 
-def _validate_said(out, state):
-    errors = out["validation_errors"]
-    return "totals add up" if not errors else f"{len(errors)} problem(s): " + "; ".join(errors)
+def _said_match(out, s):
+    found = lambda k: "found" if out[k] else "missing"
+    return f"PO {found('po')}, shipment {found('shipment')}, {len(out['history'])} earlier copies"
 
 
-def _match_said(out, state):
-    return (f"PO {'found' if out['po'] else 'missing'}, shipment {'found' if out['shipment'] else 'missing'}, "
-            f"{len(out['history'])} earlier copies")
+def _said_rules(out, s):
+    listed = ", ".join(f"{f.type.value} ₹{f.impact_inr:,.2f}" for f in out["findings"])
+    return f"{len(out['findings'])} finding(s){': ' + listed if listed else ''}; {len(out['ambiguous'])} need reasoning"
 
 
-def _rules_said(out, state):
-    findings = out["findings"]
-    listed = ", ".join(f"{f.type.value} ₹{f.impact_inr:,.2f}" for f in findings)
-    return f"{len(findings)} finding(s){': ' + listed if listed else ''}; {len(out['ambiguous'])} need reasoning"
-
-
-def _start(state):
-    # skip extraction when the invoice is already known (tests, re-runs, "full check")
-    return "validate" if state.get("invoice") is not None else "extract"
-
-
-def _after_validate(state):
-    # failures go through the router so it stays the only place that sets a decision
-    return "router" if state.get("validation_errors") else "match"
-
-
-def _risk_said(out, state):
-    risk = out["risk"]
-    verdict = "look closer" if risk.needs_check else "normal"
-    return f"risk {risk.score:.2f} ({verdict})" + (f": {risk.reasons[0]}" if risk.reasons else "")
+def _said_risk(out, s):
+    r = out["risk"]
+    return f"risk {r.score:.2f} ({'look closer' if r.needs_check else 'normal'})" + (f": {r.reasons[0]}" if r.reasons else "")
 
 
 def _after_ml(state):
@@ -67,45 +49,36 @@ def _after_ml(state):
     return "router"  # fast path: nothing fired, no LLM call needed
 
 
-def _after_router(state):
-    return "human_review" if state["decision"].outcome == DecisionType.HUMAN_REVIEW else END
-
-
 def build_graph(checkpointer=None):
     g = StateGraph(InvoiceState)
-    g.add_node("extract", extract_node)  # logs its own audit event
-    g.add_node("validate", audited("validate", describe=_validate_said)(validate_node))
-    g.add_node("match", audited("match", describe=_match_said)(match_node))
-    g.add_node("rules", audited("rules", describe=_rules_said)(rules_node))
-    g.add_node("ml_score", audited("ml_score", describe=_risk_said)(ml_score_node))
-    g.add_node("reasoning", audited("reasoning", actor="llm",
-                                    describe=lambda out, s: f"{len(s['ambiguous'])} ambiguous finding(s) passed through")(reasoning_node))
-    g.add_node("explain", audited("explain", actor="llm", describe=lambda out, s: "summary written")(explain_node))
+    g.add_node("extract", extract_node)  # extract, reasoning and explain log their own audit events
+    g.add_node("validate", audited("validate", describe=_said_validate)(validate_node))
+    g.add_node("match", audited("match", describe=_said_match)(match_node))
+    g.add_node("rules", audited("rules", describe=_said_rules)(rules_node))
+    g.add_node("ml_score", audited("ml_score", describe=_said_risk)(ml_score_node))
+    g.add_node("reasoning", reasoning_node)
+    g.add_node("explain", explain_node)
     g.add_node("router", audited("router", describe=lambda out, s: f"{out['decision'].outcome.value}: {out['decision'].reason}")(router_node))
     g.add_node("human_review", audited("human_review", actor="user", describe=lambda out, s: "reviewer action recorded")(human_review_node))
 
-    g.add_conditional_edges(START, _start, ["extract", "validate"])
+    # skip extraction when the invoice is already known (tests, re-runs)
+    g.add_conditional_edges(START, lambda s: "validate" if s.get("invoice") is not None else "extract", ["extract", "validate"])
     g.add_edge("extract", "validate")
-    g.add_conditional_edges("validate", _after_validate, ["match", "router"])
+    # failures go through the router too, so it stays the only place a decision is made
+    g.add_conditional_edges("validate", lambda s: "router" if s.get("validation_errors") else "match", ["match", "router"])
     g.add_edge("match", "rules")
     g.add_edge("rules", "ml_score")
     g.add_conditional_edges("ml_score", _after_ml, ["reasoning", "explain", "router"])
     g.add_edge("reasoning", "explain")
     g.add_edge("explain", "router")
-    g.add_conditional_edges("router", _after_router, ["human_review", END])
+    g.add_conditional_edges("router", lambda s: "human_review" if s["decision"].outcome == DecisionType.HUMAN_REVIEW else END,
+                            ["human_review", END])
     g.add_edge("human_review", END)
-    return g.compile(checkpointer=checkpointer or _checkpointer(), interrupt_before=["human_review"])
+    serde = JsonPlusSerializer(allowed_msgpack_modules=[("app.schemas", t) for t in STATE_TYPES])
+    return g.compile(checkpointer=checkpointer or InMemorySaver(serde=serde), interrupt_before=["human_review"])
 
 
 graph = build_graph()
-
-
-def initial_state(invoice_id: str, source_file=None, invoice=None, full_check=False) -> InvoiceState:
-    return {
-        "invoice_id": invoice_id, "source_file": str(source_file or ""), "raw_text": "", "invoice": invoice,
-        "validation_errors": [], "po": None, "shipment": None, "history": [], "findings": [], "ambiguous": [],
-        "risk": None, "full_check": full_check, "summary": "", "dispute_email": "", "decision": None, "audit": [],
-    }
 
 
 def default_id(source_file=None, invoice=None) -> str:
@@ -114,17 +87,17 @@ def default_id(source_file=None, invoice=None) -> str:
         return Path(source_file).stem
     if invoice is not None and invoice.source_file:
         return Path(invoice.source_file).stem
-    if invoice is not None and invoice.invoice_no:
-        return invoice.invoice_no
-    return uuid4().hex[:12]
+    return (invoice.invoice_no if invoice is not None else None) or uuid4().hex[:12]
 
 
 def run_invoice(source_file=None, invoice=None, invoice_id: str | None = None, full_check: bool = False) -> dict:
-    """Run one invoice. Pass a PDF path, or an already-extracted Invoice to skip [1].
-    full_check=True skips the fast path, so even a clean, low-risk invoice goes through every step."""
+    """Run one invoice: a PDF path, or an already-extracted Invoice to skip [1].
+    full_check=True skips the fast path, so even a clean low-risk invoice goes through every step."""
     invoice_id = invoice_id or default_id(source_file, invoice)
     thread = {"configurable": {"thread_id": f"{invoice_id}-{uuid4().hex[:8]}"}}
-    graph.invoke(initial_state(invoice_id, source_file, invoice, full_check), thread)
-    snapshot = graph.get_state(thread)
-    return {**snapshot.values, "thread_id": thread["configurable"]["thread_id"],
-            "waiting_for_human": "human_review" in snapshot.next}
+    state = {"invoice_id": invoice_id, "source_file": str(source_file or ""), "raw_text": "", "invoice": invoice,
+             "validation_errors": [], "po": None, "shipment": None, "history": [], "findings": [], "ambiguous": [],
+             "risk": None, "full_check": full_check, "summary": "", "dispute_email": "", "decision": None, "audit": []}
+    graph.invoke(state, thread)
+    snap = graph.get_state(thread)
+    return {**snap.values, "thread_id": thread["configurable"]["thread_id"], "waiting_for_human": "human_review" in snap.next}

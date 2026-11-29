@@ -7,70 +7,20 @@ import pandas as pd
 from app import config
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS purchase_orders (
-    po_no            TEXT PRIMARY KEY,
-    vendor           TEXT NOT NULL,
-    unit_rate        REAL NOT NULL,
-    qty              REAL NOT NULL,
-    due_time         TEXT NOT NULL,
-    approved_charges REAL NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS shipments (
-    shipment_id   TEXT PRIMARY KEY,
-    po_no         TEXT NOT NULL REFERENCES purchase_orders(po_no),
-    received_qty  REAL,
-    damaged_qty   REAL,
-    disposition   TEXT,
-    carrier_time  TEXT,
-    receiver_time TEXT,
-    pod_present   INTEGER NOT NULL DEFAULT 0,
-    note          TEXT
-);
-
-CREATE TABLE IF NOT EXISTS invoices (
-    id          TEXT PRIMARY KEY,
-    invoice_no  TEXT,
-    vendor      TEXT,
-    po_no       TEXT,
-    shipment_id TEXT,
-    total       REAL,
-    hash        TEXT,
-    status      TEXT,
-    payload     TEXT,
-    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+CREATE TABLE IF NOT EXISTS purchase_orders (po_no TEXT PRIMARY KEY, vendor TEXT NOT NULL, unit_rate REAL NOT NULL,
+    qty REAL NOT NULL, due_time TEXT NOT NULL, approved_charges REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS shipments (shipment_id TEXT PRIMARY KEY, po_no TEXT NOT NULL REFERENCES purchase_orders(po_no),
+    received_qty REAL, damaged_qty REAL, disposition TEXT, carrier_time TEXT, receiver_time TEXT,
+    pod_present INTEGER NOT NULL DEFAULT 0, note TEXT);
+CREATE TABLE IF NOT EXISTS invoices (id TEXT PRIMARY KEY, invoice_no TEXT, vendor TEXT, po_no TEXT, shipment_id TEXT,
+    total REAL, hash TEXT, status TEXT, payload TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS idx_invoices_vendor_no ON invoices(vendor, invoice_no);
-CREATE INDEX IF NOT EXISTS idx_invoices_hash ON invoices(hash);
-
-CREATE TABLE IF NOT EXISTS findings (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    invoice_id TEXT NOT NULL REFERENCES invoices(id),
-    type       TEXT NOT NULL,
-    severity   TEXT,
-    impact_inr REAL NOT NULL DEFAULT 0,
-    confidence REAL NOT NULL DEFAULT 1,
-    payload    TEXT
-);
-
-CREATE TABLE IF NOT EXISTS audit_log (
-    id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    invoice_id     TEXT NOT NULL,
-    step           TEXT NOT NULL,
-    actor          TEXT NOT NULL,
-    input_summary  TEXT,
-    output_summary TEXT,
-    timestamp      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS actions (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    invoice_id TEXT NOT NULL,
-    action     TEXT NOT NULL,
-    comment    TEXT,
-    user       TEXT NOT NULL,
-    timestamp  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+CREATE TABLE IF NOT EXISTS findings (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id TEXT NOT NULL REFERENCES invoices(id),
+    type TEXT NOT NULL, severity TEXT, impact_inr REAL NOT NULL DEFAULT 0, confidence REAL NOT NULL DEFAULT 1, payload TEXT);
+CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id TEXT NOT NULL, step TEXT NOT NULL,
+    actor TEXT NOT NULL, input_summary TEXT, output_summary TEXT, timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS actions (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id TEXT NOT NULL, action TEXT NOT NULL,
+    comment TEXT, user TEXT NOT NULL, timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 """
 
 
@@ -91,56 +41,34 @@ def init_db():
         conn.executescript(SCHEMA)
 
 
-def _num(value):
-    if value is None or pd.isna(value):
-        return None
-    return float(value)
+def _num(v):
+    return None if v is None or pd.isna(v) else float(v)
 
 
-def _time(value):
-    if value is None or pd.isna(value):
+def _time(v):
+    if v is None or pd.isna(v) or str(v).strip().lower() in ("", "not recorded"):
         return None
-    text = str(value).strip()
-    if not text or text.lower() == "not recorded":
-        return None
-    return datetime.strptime(text, "%d-%b-%Y %H:%M").isoformat(timespec="minutes")
+    return datetime.strptime(str(v).strip(), "%d-%b-%Y %H:%M").isoformat(timespec="minutes")
 
 
 def seed(xlsx_path=None) -> tuple[int, int]:
     """Load the Case Data sheet into purchase_orders and shipments. Safe to run again."""
     init_db()
     df = pd.read_excel(xlsx_path or config.MASTER_XLSX, sheet_name="Case Data")
-
-    pos, shipments = [], []
-    for _, row in df.iterrows():
-        receiver_time = _time(row["Receiver_Delivery_Time"])
-        received_qty = _num(row["Received_Qty"])
-        pos.append((
-            row["PO_No"].strip(),
-            row["Vendor"].strip(),
-            _num(row["PO_Unit_Rate_INR"]),
-            _num(row["PO_Qty"]),
-            _time(row["PO_Due_Time"]),
-            0.0,  # the PO sheet lists no approved accessorial charges for anyone
-        ))
-        shipments.append((
-            row["Shipment_ID"].strip(),
-            row["PO_No"].strip(),
-            received_qty,
-            _num(row["Damaged_Qty"]),
-            None,  # no disposition recorded anywhere in the data
-            _time(row["Carrier_Delivery_Time"]),
-            receiver_time,
-            int(receiver_time is not None and received_qty is not None),
-            None if pd.isna(row["Record_Note"]) else str(row["Record_Note"]).strip(),
-        ))
-
+    pos, ships = [], []
+    for _, r in df.iterrows():
+        received, receiver = _num(r["Received_Qty"]), _time(r["Receiver_Delivery_Time"])
+        # no approved accessorial charges and no damage disposition anywhere in the sheet
+        pos.append((r["PO_No"].strip(), r["Vendor"].strip(), _num(r["PO_Unit_Rate_INR"]), _num(r["PO_Qty"]),
+                    _time(r["PO_Due_Time"]), 0.0))
+        ships.append((r["Shipment_ID"].strip(), r["PO_No"].strip(), received, _num(r["Damaged_Qty"]), None,
+                      _time(r["Carrier_Delivery_Time"]), receiver, int(receiver is not None and received is not None),
+                      None if pd.isna(r["Record_Note"]) else str(r["Record_Note"]).strip()))
     with get_conn() as conn:
         conn.executemany("INSERT OR REPLACE INTO purchase_orders VALUES (?, ?, ?, ?, ?, ?)", pos)
-        conn.executemany("INSERT OR REPLACE INTO shipments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", shipments)
-    return len(pos), len(shipments)
+        conn.executemany("INSERT OR REPLACE INTO shipments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", ships)
+    return len(pos), len(ships)
 
 
 if __name__ == "__main__":
-    n_pos, n_ship = seed()
-    print(f"seeded {n_pos} purchase orders and {n_ship} shipments into {config.DB_PATH}")
+    print("seeded %d purchase orders and %d shipments into %s" % (*seed(), config.DB_PATH))

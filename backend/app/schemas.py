@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 
 class Invoice(BaseModel):
-    # everything is optional so a half-read PDF still parses; validate decides what's missing
+    # all optional so a half-read PDF still parses; validate decides what's missing
     vendor: str | None = None
     invoice_no: str | None = None
     invoice_date: str | None = None
@@ -20,10 +20,9 @@ class Invoice(BaseModel):
     subtotal: float | None = None
     gst: float | None = None
     total: float | None = None
-    # "Vendor note: ..." / "Intake note: ..." exactly as printed
-    notes: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)  # "Vendor note: ..." / "Intake note: ..." as printed
     source_file: str | None = None
-    channel: str | None = None  # e.g. "second channel" on AR-401_copy, None when not stated
+    channel: str | None = None  # "second channel" on AR-401_copy
 
 
 class FindingType(str, Enum):
@@ -56,9 +55,9 @@ class Finding(BaseModel):
     message: str = ""
     evidence: list[Evidence] = Field(default_factory=list)
     impact_inr: float = 0.0
-    confidence: float = 1.0  # 1.0 for a rule with full evidence, the LLM lowers it for fuzzy claims
+    confidence: float = 1.0  # 1.0 for a rule with full evidence, reasoning lowers it for fuzzy claims
     needs_reasoning: bool = False
-    rule_ref: str = ""  # contract clause text this finding is based on
+    rule_ref: str = ""
 
 
 class DecisionType(str, Enum):
@@ -74,8 +73,8 @@ class Decision(BaseModel):
 
 
 class RiskScore(BaseModel):
-    score: float  # 0 to 1, how unusual the invoice looks next to normal ones from this vendor
-    needs_check: bool  # score >= ML_RISK_THRESHOLD
+    score: float  # 0 to 1, how unusual the invoice looks for this vendor
+    needs_check: bool
     reasons: list[str] = Field(default_factory=list)
     model_version: str = ""
 
@@ -89,46 +88,7 @@ class AuditEvent(BaseModel):
     actor: Literal["system", "llm", "user"] = "system"
 
 
-# API shapes
-
-class InvoiceResult(BaseModel):
-    # POST /invoices, POST /invoices/process-all (one per file)
-    id: str
-    decision: Decision
-    findings: list[Finding]
-    summary: str
-    dispute_email: str = ""
-    audit: list[AuditEvent]
-    risk: RiskScore | None = None
-
-
-class InvoiceDetail(InvoiceResult):
-    # GET /invoices/{id}: adds what the side-by-side view needs
-    invoice: Invoice | None = None
-    po: dict | None = None
-    shipment: dict | None = None
-
-
-class InvoiceListItem(BaseModel):
-    # GET /invoices
-    id: str
-    vendor: str | None
-    invoice_no: str | None
-    total: float | None
-    decision: DecisionType | None
-    at_risk_inr: float = 0.0
-
-
 class ActionRequest(BaseModel):
-    # POST /invoices/{id}/action
     action: Literal["approve", "dispute", "escalate"]
     comment: str = ""
-    user: str = ""  # ignored by the API: the user comes from the JWT
-
-
-class DashboardStats(BaseModel):
-    # GET /dashboard
-    counts: dict[DecisionType, int]
-    recoverable_inr: float
-    at_risk_inr: float
-    findings_by_type: dict[FindingType, int]
+    user: str = ""  # ignored, the user comes from the JWT
