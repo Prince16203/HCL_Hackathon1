@@ -123,7 +123,7 @@ class ActionRequest(BaseModel):
     # POST /invoices/{id}/action
     action: Literal["approve", "dispute", "escalate"]
     comment: str = ""
-    user: str
+    user: str = ""  # ignored by the API: the user comes from the JWT
 
 
 class DashboardStats(BaseModel):
